@@ -302,6 +302,8 @@ def test_export_without_sync(tmp_path, isolated):
     cfg = dict(DEFAULTS)
     cfg["save_dir"] = str(tmp_path)
     cfg["token"] = "tok-test"
+    cfg["fmt_pdf"] = False
+    cfg["fmt_md"] = True
     cfg["sync_after_export"] = False
     # Add a database source that FakeNotion can handle - use the DB_ID constant from fake_notion
     db_id = "db" + "0" * 30  # Matches the fixture database key

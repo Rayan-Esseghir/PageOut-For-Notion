@@ -25,5 +25,9 @@ jobs:
           ruff format --check pageout tests tools
       - name: Types (core)
         run: mypy
-      - name: Tests (no network, no browser needed)
+      - name: Tests (Linux headless X11, no browser needed)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python -m pytest -q
+      - name: Tests (Windows, no browser needed)
+        if: runner.os != 'Linux'
         run: python -m pytest -q

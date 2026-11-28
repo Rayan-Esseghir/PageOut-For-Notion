@@ -623,7 +623,7 @@ def test_cli_export_with_profile(tmp_path, isolated):
     from pageout.core.config import DEFAULTS
     from pageout.core.profiles import save_profile
 
-    profile_cfg = dict(DEFAULTS, fmt_md=True, save_dir=str(tmp_path / "prof_out"), name_format="{title}")
+    profile_cfg = dict(DEFAULTS, fmt_pdf=False, fmt_md=True, save_dir=str(tmp_path / "prof_out"), name_format="{title}")
     save_profile("export-profile", profile_cfg)
 
     # Export using profile
@@ -665,7 +665,7 @@ def test_profile_merge_with_overrides(tmp_path, isolated):
             "--profile",
             "merge-profile",
             "--format",
-            "pdf",  # Override: only pdf, not md
+            "md",  # Override: only md, not pdf
             "--token",
             "tok",
             "-q",
@@ -673,9 +673,9 @@ def test_profile_merge_with_overrides(tmp_path, isolated):
         notion=FakeNotion(),
     )
     assert code == 0
-    # Should have pdf, not markdown (CLI override wins)
-    assert (out_dir / "PDF").exists()
-    assert not (out_dir / "Markdown").exists()
+    # Should have markdown, not pdf (CLI override wins)
+    assert (out_dir / "Markdown").exists()
+    assert not (out_dir / "PDF").exists()
 
 
 # ------------------------------------------------------------------ Phase 8b: Saved Sources
