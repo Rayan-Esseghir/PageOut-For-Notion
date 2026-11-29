@@ -162,6 +162,7 @@ class ShellUI:
             ("6  PDF", "6  PDF"),
             ("7  LaTeX & AI", "7  LaTeX & AI"),
             ("8  Output", "8  Output"),
+            ("9  Databases", "9  Databases"),
         ]
 
         self._sidebar = SidebarNav(
@@ -234,6 +235,7 @@ class ShellUI:
             "6  PDF": self.app.build_pdf_page,
             "7  LaTeX & AI": self.app.build_latex_page,
             "8  Output": self.app.build_output_page,
+            "9  Databases": self.app.build_databases_page,
         }
 
         for page_name, builder in page_builders.items():
@@ -289,7 +291,7 @@ class ShellUI:
             if self.current_page not in simple_pages:
                 self._show_page("1  Source")
         else:
-            # Advanced mode - show all pages
+            # Advanced mode - show all pages including Databases
             pass  # All pages are available
 
     def _on_theme_change(self, theme_name):
@@ -370,6 +372,7 @@ class ShellUI:
             "<Control-6>": lambda e: self._switch_page("6  PDF"),
             "<Control-7>": lambda e: self._switch_page("7  LaTeX & AI"),
             "<Control-8>": lambda e: self._switch_page("8  Output"),
+            "<Control-9>": lambda e: self._switch_page("9  Databases"),
             "<Control-Tab>": lambda e: self._next_tab(),
             "<Control-Shift-Tab>": lambda e: self._prev_tab(),
         }
@@ -435,6 +438,7 @@ class ShellUI:
             "6  PDF",
             "7  LaTeX & AI",
             "8  Output",
+            "9  Databases",
         ]
         if self.current_page in pages:
             idx = pages.index(self.current_page)
@@ -456,6 +460,7 @@ class ShellUI:
             "6  PDF",
             "7  LaTeX & AI",
             "8  Output",
+            "9  Databases",
         ]
         if self.current_page in pages:
             idx = pages.index(self.current_page)

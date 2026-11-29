@@ -20,6 +20,7 @@ EN = {
     "tab_pdf": "6  PDF",
     "tab_latex": "7  LaTeX & AI",
     "tab_output": "8  Output",
+    "tab_databases": "9  Databases",
     # Source tab - Notion connection
     "integration_token": "Integration token",
     "show_token": "Show token",
@@ -483,6 +484,16 @@ EN = {
     "engine": "PDF Engine",
     "formats": "Export formats",
     "markdown_databases": "Database export",
+    # Databases tab
+    "database_settings": "Database Settings",
+    "db_export": "Database export mode",
+    "property_display": "Property Display",
+    "prop_layout": "Property layout",
+    "date_format_props": "Date format",
+    "database_sources": "Saved Database Sources",
+    "saved_sources": "Saved sources",
+    "manage_sources": "Manage sources",
+    "add_source": "Add source",
 }
 
 _current_lang = "en"
@@ -776,6 +787,7 @@ AR = {
     "sidebar_pdf": "6  PDF",
     "sidebar_latex": "7  LaTeX & AI",
     "sidebar_output": "8  الإخراج",
+    "sidebar_databases": "9  قاعدة البيانات",
     # Menu bar
     "menu_file": "ملف",
     "menu_profiles": "الملفات",
@@ -995,6 +1007,16 @@ AR = {
     "engine": "محرك PDF",
     "formats": "تنسيقات التصدير",
     "markdown_databases": "تصدير قاعدة البيانات",
+    # Databases tab
+    "database_settings": "إعدادات قاعدة البيانات",
+    "db_export": "وضع تصدير قاعدة البيانات",
+    "property_display": "عرض الخصائص",
+    "prop_layout": "تخطيط الخصائص",
+    "date_format_props": "تنسيق التاريخ",
+    "database_sources": "مصادر قاعدة البيانات المحفوظة",
+    "saved_sources": "المصادر المحفوظة",
+    "manage_sources": "إدارة المصادر",
+    "add_source": "إضافة مصدر",
 }
 
 LANGUAGES = ("en", "ar")

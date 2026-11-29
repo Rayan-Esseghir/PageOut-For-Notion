@@ -1242,6 +1242,40 @@ class App:
         self.field(g, _("extra_wait"), self.spin(g, "extra_wait", 0, 60, 0.5), "Browser engine only.")
         self.tick(g, "profile_timing", _("profile_timing"))
 
+    def build_databases_page(self, parent):
+        """Build the Databases page (tab 9)."""
+        V = self.V
+        g = self.group(parent, _("database_settings"))
+        self.field(
+            g,
+            _("db_export"),
+            self.combo(g, "db_export", DB_EXPORT_MODES, width=22),
+            "Index page / table of properties (links to every exported file) or a CSV of all properties.",
+        )
+        g = self.group(parent, _("property_display"))
+        self.field(
+            g,
+            _("prop_layout"),
+            self.combo(g, "prop_layout", PROP_LAYOUTS, width=22),
+            "Notion Table · Inline Pills · Minimalist List · Hidden",
+        )
+        self.field(
+            g,
+            _("date_format_props"),
+            self.combo(g, "date_format_props", DATE_PRESETS, state="normal", width=22),
+            "Or type any pattern, e.g. %d.%m.%Y",
+        )
+        g = self.group(parent, _("database_sources"))
+        self.field(
+            g,
+            _("saved_sources"),
+            ttk.Button(g, text=_("manage_sources"), command=self.presenter.manage_sources),
+            "Add, edit, or delete saved database sources with their export settings.",
+        )
+        ttk.Button(g, text=_("add_source"), command=self.presenter.show_add_source_dialog).pack(
+            side="left", padx=4
+        )
+
     def run(self):
         self.root.mainloop()
 
