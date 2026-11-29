@@ -1674,6 +1674,46 @@ class Presenter:
         ttk.Button(btn_frame, text="Pin/Unpin", command=on_pin).pack(side="left", padx=5)
         ttk.Button(btn_frame, text="Close", command=dialog.destroy).pack(side="left", padx=5)
 
+    def show_add_source_dialog(self):
+        """Show dialog to add a new database source."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title(_("add_source"))
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.geometry("400x200")
+
+        ttk = __import__("tkinter.ttk", fromlist=["*"])
+
+        ttk.Label(dialog, text=_("add_source"), font=("", 10, "bold")).pack(pady=(10, 5))
+
+        name_var = tk.StringVar()
+        ttk.Label(dialog, text=_("add_source")).pack(anchor="w", padx=20)
+        ttk.Entry(dialog, textvariable=name_var, width=40).pack(pady=5, padx=20)
+
+        ttk.Label(dialog, text="Enter Notion URL or ID:").pack(anchor="w", padx=20)
+        url_var = tk.StringVar()
+        ttk.Entry(dialog, textvariable=url_var, width=40).pack(pady=5, padx=20)
+
+        def save_and_close():
+            name = name_var.get().strip()
+            url = url_var.get().strip()
+            if not name or not url:
+                messagebox.showwarning("Warning", "Both name and URL are required.")
+                return
+            try:
+                add_source(name, url, "Auto-detect", pinned=False)
+                messagebox.showinfo("Added", f"Source '{name}' added successfully.")
+                dialog.destroy()
+            except Exception as e:
+                messagebox.showerror("Error", f"Failed to add source: {e}")
+
+        btn_frame = ttk.Frame(dialog)
+        btn_frame.pack(pady=15)
+        ttk.Button(btn_frame, text=_("add_source"), command=save_and_close).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Close", command=dialog.destroy).pack(side="left", padx=5)
+
+        dialog.wait_window()
+
     def _refresh_source_dropdown(self):
         """Refresh the source dropdown on the Source page if it exists."""
         if hasattr(self.app, "source_combo"):

@@ -803,8 +803,8 @@ class App:
 
         # Update the summary line
         for k in FORMATS + ["images"]:
-            V["fmt_" + k].trace_add("write", self.update_summary)
-        V["save_dir"].trace_add("write", self.update_summary)
+            self.V["fmt_" + k].trace_add("write", self.update_summary)
+        self.V["save_dir"].trace_add("write", self.update_summary)
         self.update_summary()
 
         # ---- bottom bar (run buttons, progress, log) ----
@@ -1243,7 +1243,6 @@ class App:
 
     def build_databases_page(self, parent):
         """Build the Databases page (tab 9)."""
-        V = self.V
         g = self.group(parent, _("database_settings"))
         self.field(
             g,
