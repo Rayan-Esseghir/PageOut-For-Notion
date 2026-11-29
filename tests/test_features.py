@@ -1,6 +1,5 @@
 """Tests for Phase 3-7 features: links, assets, incremental sync, hooks, CLI, zip, math, ..."""
 
-import io
 import json
 import urllib.error
 import zipfile
@@ -71,17 +70,6 @@ def test_rewrite_can_be_disabled(tmp_path):
     run_export(tmp_path, database=DB_ID, source_type="Auto-detect", fmt_md=True, rewrite_links=False)
     md = next((tmp_path / "Markdown").glob("*Full*.md")).read_text(encoding="utf-8")
     assert "(/" + EMPTY + ")" in md
-
-
-def test_identical_images_are_saved_once(tmp_path, monkeypatch):
-    same = b"\x89PNG\r\n\x1a\n" + b"x" * 64
-    monkeypatch.setattr(pipeline, "download", lambda url, timeout=60: (same, "image/png"))
-    monkeypatch.setattr(pipeline.Exporter, "_to_png", lambda self, img: None)
-    run_export(tmp_path, database=FULL, source_type="Single page", fmt_tex=True)
-    files = [p for p in (tmp_path / "Images").rglob("*") if p.is_file()]
-    assert len(files) == 1
-    tex = next((tmp_path / "LaTeX").glob("*.tex")).read_text(encoding="utf-8")
-    assert tex.count("\\includegraphics") == 2  # both figures point at the one file
 
 
 def test_expired_image_link_is_refetched(tmp_path, monkeypatch):
@@ -337,26 +325,6 @@ def test_markdown_presets(tmp_path):
     assert "> [!note]" in obs and 'tags: ["alpha", "beta"]' in obs
 
 
-def test_latex_comment_mode_and_png_conversion(tmp_path):
-    run_export(tmp_path / "c", database=FULL, source_type="Single page", fmt_tex=True, latex_images="Comments only")
-    tex = next((tmp_path / "c" / "LaTeX").glob("*.tex")).read_text(encoding="utf-8")
-    assert "% [Image 1 omitted: fig1.png]" in tex and "\\includegraphics" not in tex
-    run_export(tmp_path / "f", database=FULL, source_type="Single page", fmt_tex=True)
-    tex = next((tmp_path / "f" / "LaTeX").glob("*.tex")).read_text(encoding="utf-8")
-    assert tex.count("\\includegraphics") == 2 and "\\textbf{} " not in tex
-    assert (tmp_path / "f" / "Images").exists()
-
-
-def test_latex_webp_is_converted_to_png(tmp_path, monkeypatch):
-    PIL = pytest.importorskip("PIL.Image")
-    buf = io.BytesIO()
-    PIL.new("RGB", (3, 3), (9, 9, 9)).save(buf, "WEBP")
-    monkeypatch.setattr(pipeline, "download", lambda url, timeout=60: (buf.getvalue(), "image/webp"))
-    run_export(tmp_path, database=FULL, source_type="Single page", fmt_tex=True)
-    exts = {p.suffix for p in (tmp_path / "Images").rglob("*") if p.is_file()}
-    assert exts == {".png"}
-
-
 def test_database_csv_index_and_table(tmp_path):
     kw = dict(database=DB_ID, source_type="Auto-detect", fmt_md=True, fmt_html=True)
     run(tmp_path / "csv", db_export="CSV file", **kw)
@@ -573,7 +541,6 @@ def test_profile_save_and_load(tmp_path, isolated):
     assert loaded["name_format"] == "{title}"
     # Secrets should not be in profile
     assert "token" not in loaded
-    assert "gemini_api_key" not in loaded
 
     # Delete profile
     assert delete_profile("my-profile")

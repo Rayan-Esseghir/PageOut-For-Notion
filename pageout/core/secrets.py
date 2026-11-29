@@ -10,7 +10,7 @@ Writing them to ``config.json`` in plain text happens only when the user explici
 import re
 
 SERVICE = "PageOut for Notion"
-SECRET_KEYS = {"token": "notion_token", "gemini_api_key": "gemini_api_key"}
+SECRET_KEYS = {"token": "notion_token"}
 
 _keyring: Any = None
 try:  # pip install keyring   (optional)

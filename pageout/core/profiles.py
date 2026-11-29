@@ -45,7 +45,7 @@ def save_profile(name: str, config: Dict) -> str:
 
     # Filter out secrets, internal keys, and runtime-specific settings
     # Runtime keys that should not be saved in profiles (they are provided at export time)
-    RUNTIME_KEYS = {"database", "source_type", "token", "gemini_api_key"}
+    RUNTIME_KEYS = {"database", "source_type", "token"}
 
     profile_data = {}
     for key, value in config.items():

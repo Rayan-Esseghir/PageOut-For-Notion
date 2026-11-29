@@ -471,6 +471,7 @@ def _katex_bundle():
     """Inline KaTeX (JS + CSS with embedded fonts) from bundled assets, or '' if missing."""
     try:
         from pageout.core.paths import resource_path
+
         base = resource_path("pageout/assets/katex")
         js = (base / "katex.min.js").read_text(encoding="utf-8").replace("</script", "<\\/script")
         css = (base / "katex.inline.css").read_text(encoding="utf-8")

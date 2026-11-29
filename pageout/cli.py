@@ -50,7 +50,7 @@ from pageout.core.sources import (
     toggle_pin,
 )
 
-FORMAT_ALIASES = {"markdown": "md", "text": "txt", "word": "docx", "latex": "tex"}
+FORMAT_ALIASES = {"markdown": "md", "text": "txt", "word": "docx"}
 ALL_FORMATS = FORMATS + ["images"]
 EXIT_OK, EXIT_PROBLEMS, EXIT_USAGE, EXIT_CANCEL = 0, 1, 2, 130
 
@@ -150,7 +150,7 @@ def apply_settings(cfg, data, warn=print):
             cfg["database"] = " ".join(value) if isinstance(value, list) else str(value)
         elif key == "hooks":
             cfg["hooks"] = [str(x) for x in (value if isinstance(value, list) else [value])]
-        elif key in ("token", "gemini_api_key"):
+        elif key == "token":
             warn(f"Ignoring '{key}' in the settings file: keep secrets in the keyring or environment.")
         else:
             cfg[key] = coerce(key, value)
@@ -254,7 +254,7 @@ def build_parser():
     ss_add.add_argument("source", help="Notion database/page URL or ID")
     ss_add.add_argument("schedule", help="schedule expression (cron: * * * * * or Windows: daily/at HH:MM)")
     ss_add.add_argument("--output", "-o", default="./exports", help="output directory")
-    ss_add.add_argument("--format", "-f", required=True, help="output format(s): pdf,md,html,txt,docx,json,tex")
+    ss_add.add_argument("--format", "-f", required=True, help="output format(s): pdf,md,html,txt,docx,json")
     ss_add.add_argument("--filter-prop", help="property to filter by")
     ss_add.add_argument("--filter-op", choices=["contains", "does not contain", "equals"], default="contains")
     ss_add.add_argument("--filter-value", help="filter value")
@@ -275,7 +275,7 @@ def build_parser():
 EXAMPLE_YAML = """# pageout.yaml - every key of the app's settings works here (see README).
 sources:
   - https://www.notion.so/your-database-or-page-url
-formats: [pdf, md, html]          # pdf html md txt docx json tex images
+formats: [pdf, md, html]          # pdf html md txt docx json images
 out: ./export
 name_format: "{date} - {title}"
 sub_mode: Inline in parent          # Skip | Inline in parent | Separate files
@@ -407,7 +407,7 @@ def main(argv=None, notion=None, stdout=None, stderr=None):
         elif args.profile_cmd == "save":
             cfg = load_config()
             # Filter out secrets
-            for key in ("token", "gemini_api_key"):
+            for key in ("token",):
                 if key in cfg:
                     cfg[key] = ""
             save_profile(args.name, cfg)
@@ -421,7 +421,7 @@ def main(argv=None, notion=None, stdout=None, stderr=None):
             profile_data = load_profile(args.name)
             merge_profile_into_config(profile_data, cfg)
             # Filter out secrets before printing
-            for key in ("token", "gemini_api_key"):
+            for key in ("token",):
                 if key in cfg:
                     cfg[key] = ""
             print(json.dumps(cfg, indent=2), file=out)
@@ -494,7 +494,7 @@ def main(argv=None, notion=None, stdout=None, stderr=None):
         elif args.queue_cmd == "add":
             cfg = load_config()
             # Filter out secrets before adding to queue
-            for key in ("token", "gemini_api_key"):
+            for key in ("token",):
                 if key in cfg:
                     cfg[key] = ""
             priority_map = {"low": JobPriority.LOW, "normal": JobPriority.NORMAL, "high": JobPriority.HIGH}
@@ -637,7 +637,7 @@ def main(argv=None, notion=None, stdout=None, stderr=None):
 
     if args.save_profile:
         cfg = load_config()
-        for key in ("token", "gemini_api_key"):
+        for key in ("token",):
             if key in cfg:
                 cfg[key] = ""
         save_profile(args.save_profile, cfg)
@@ -680,7 +680,7 @@ def main(argv=None, notion=None, stdout=None, stderr=None):
     except Exception as e:
         from pageout.core.secrets import redact
 
-        print("error: " + redact(e, [cfg.get("token", ""), cfg.get("gemini_api_key", "")]), file=err)
+        print("error: " + redact(e, [cfg.get("token", "")]), file=err)
         return EXIT_PROBLEMS
     msg = f"Exported {res.total - res.skipped} page(s)"
     if res.skipped:

@@ -1,4 +1,4 @@
-"""Rendering context shared by the HTML / Markdown / Text / Word / LaTeX writers."""
+"""Rendering context shared by the HTML / Markdown / Text / Word writers."""
 
 import base64
 import os

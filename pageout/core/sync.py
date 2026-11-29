@@ -87,7 +87,7 @@ def _count_files_in_directory(directory: str) -> int:
     if not dir_path.exists():
         return 0
 
-    for ext in [".pdf", ".html", ".md", ".txt", ".docx", ".json", ".tex", ".rst", ".adoc", ".epub"]:
+    for ext in [".pdf", ".html", ".md", ".txt", ".docx", ".json"]:
         count += len(list(dir_path.rglob(f"*{ext}")))
     return count
 
@@ -317,7 +317,7 @@ def sync_to_gdrive(source_dir: str, folder_id: str, cfg: dict) -> SyncResult:
         files_synced = 0
 
         # Sync files to Google Drive
-        for ext in [".pdf", ".html", ".md", ".txt", ".docx", ".json", ".tex", ".rst", ".adoc", ".epub"]:
+        for ext in [".pdf", ".html", ".md", ".txt", ".docx", ".json"]:
             for file_path in source_path.rglob(f"*{ext}"):
                 try:
                     # Create file in Google Drive
@@ -400,7 +400,7 @@ def sync_to_dropbox(source_dir: str, dropbox_path: str, cfg: dict) -> SyncResult
             dropbox_path = "/" + dropbox_path
 
         # Upload files to Dropbox
-        for ext in [".pdf", ".html", ".md", ".txt", ".docx", ".json", ".tex", ".rst", ".adoc", ".epub"]:
+        for ext in [".pdf", ".html", ".md", ".txt", ".docx", ".json"]:
             for file_path in source_path.rglob(f"*{ext}"):
                 try:
                     # Calculate Dropbox path
@@ -478,7 +478,7 @@ def sync_to_s3(source_dir: str, bucket: str, prefix: str, cfg: dict) -> SyncResu
             prefix = prefix + "/"
 
         # Upload files to S3
-        for ext in [".pdf", ".html", ".md", ".txt", ".docx", ".json", ".tex", ".rst", ".adoc", ".epub"]:
+        for ext in [".pdf", ".html", ".md", ".txt", ".docx", ".json"]:
             for file_path in source_path.rglob(f"*{ext}"):
                 try:
                     # Calculate S3 key

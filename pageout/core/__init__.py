@@ -19,13 +19,11 @@ from pageout.core.config import (
     FONT_FAMILIES,
     FORMAT_LABELS,
     FORMATS,
-    GEMINI_MODELS,
     GOOGLE_FONTS,
     HEAD_ALIGNS,
     ICON_MODES,
     IMG_MODES,
     IMG_PRESETS,
-    LATEX_IMG_MODES,
     LINK_MODES,
     MATH_ENGINES,
     MD_PRESETS,
@@ -58,6 +56,16 @@ from pageout.core.queue import (
     ExportQueue,
     JobPriority,
     JobStatus,
+)
+from pageout.core.resources import (
+    app_icon_ico,
+    app_icon_png,
+    banner_image,
+    katex_css,
+    katex_js,
+    resource_bytes,
+    resource_path,
+    resource_text,
 )
 from pageout.core.secrets import get_secret, keyring_available, redact, set_secret
 from pageout.core.sources import (
@@ -102,11 +110,9 @@ __all__ = [
     "IMG_PRESETS",
     "MD_PRESETS",
     "MATH_ENGINES",
-    "LATEX_IMG_MODES",
     "DB_EXPORT_MODES",
     "FOLDERS",
     "EXTS",
-    "GEMINI_MODELS",
     "SAME_AS_BODY",
     "STYLE_PRESETS",
     "FONT_CATALOG",
@@ -123,6 +129,15 @@ __all__ = [
     "get_secret",
     "set_secret",
     "redact",
+    # Resources
+    "resource_path",
+    "resource_text",
+    "resource_bytes",
+    "katex_js",
+    "katex_css",
+    "banner_image",
+    "app_icon_ico",
+    "app_icon_png",
     # Profiles
     "list_profiles",
     "save_profile",

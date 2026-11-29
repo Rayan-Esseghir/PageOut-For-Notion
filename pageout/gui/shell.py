@@ -154,15 +154,14 @@ class ShellUI:
 
         # Sidebar navigation items
         nav_items = [
-            ("1  Source", "1  Source"),
-            ("2  Pages", "2  Pages"),
-            ("3  Formats", "3  Formats"),
-            ("4  Design", "4  Design"),
-            ("5  Images", "5  Images"),
-            ("6  PDF", "6  PDF"),
-            ("7  LaTeX & AI", "7  LaTeX & AI"),
-            ("8  Output", "8  Output"),
-            ("9  Databases", "9  Databases"),
+            (_("sidebar_source"), _("sidebar_source")),
+            (_("sidebar_pages"), _("sidebar_pages")),
+            (_("sidebar_formats"), _("sidebar_formats")),
+            (_("sidebar_design"), _("sidebar_design")),
+            (_("sidebar_images"), _("sidebar_images")),
+            (_("sidebar_pdf"), _("sidebar_pdf")),
+            (_("sidebar_output"), _("sidebar_output")),
+            (_("sidebar_databases"), _("sidebar_databases")),
         ]
 
         self._sidebar = SidebarNav(
@@ -221,21 +220,20 @@ class ShellUI:
         self._create_page_frames()
 
         # Show the first page by default
-        self._show_page("1  Source")
+        self._show_page(_("sidebar_source"))
 
     def _create_page_frames(self):
         """Create all page frames for the sidebar navigation."""
         # Import the page builders from app
         page_builders = {
-            "1  Source": self.app.build_source_page,
-            "2  Pages": self.app.build_pages_page,
-            "3  Formats": self.app.build_formats_page,
-            "4  Design": self.app.build_design_page,
-            "5  Images": self.app.build_images_page,
-            "6  PDF": self.app.build_pdf_page,
-            "7  LaTeX & AI": self.app.build_latex_page,
-            "8  Output": self.app.build_output_page,
-            "9  Databases": self.app.build_databases_page,
+            _("sidebar_source"): self.app.build_source_page,
+            _("sidebar_pages"): self.app.build_pages_page,
+            _("sidebar_formats"): self.app.build_formats_page,
+            _("sidebar_design"): self.app.build_design_page,
+            _("sidebar_images"): self.app.build_images_page,
+            _("sidebar_pdf"): self.app.build_pdf_page,
+            _("sidebar_output"): self.app.build_output_page,
+            _("sidebar_databases"): self.app.build_databases_page,
         }
 
         for page_name, builder in page_builders.items():
@@ -283,13 +281,13 @@ class ShellUI:
         # Show/hide advanced tabs based on mode
         if mode == "simple":
             # In simple mode, only show Source, Formats, Output
-            simple_pages = ["1  Source", "3  Formats", "8  Output"]
+            simple_pages = [_("sidebar_source"), _("sidebar_formats"), _("sidebar_output")]
             for page_name, frame in self.page_frames.items():
                 if page_name not in simple_pages:
                     frame.pack_forget()
             # Ensure we're on a simple page
             if self.current_page not in simple_pages:
-                self._show_page("1  Source")
+                self._show_page(_("sidebar_source"))
         else:
             # Advanced mode - show all pages including Databases
             pass  # All pages are available
@@ -370,7 +368,6 @@ class ShellUI:
             "<Control-4>": lambda e: self._switch_page("4  Design"),
             "<Control-5>": lambda e: self._switch_page("5  Images"),
             "<Control-6>": lambda e: self._switch_page("6  PDF"),
-            "<Control-7>": lambda e: self._switch_page("7  LaTeX & AI"),
             "<Control-8>": lambda e: self._switch_page("8  Output"),
             "<Control-9>": lambda e: self._switch_page("9  Databases"),
             "<Control-Tab>": lambda e: self._next_tab(),
@@ -430,44 +427,44 @@ class ShellUI:
     def _next_tab(self):
         """Switch to next tab."""
         pages = [
-            "1  Source",
-            "2  Pages",
-            "3  Formats",
-            "4  Design",
-            "5  Images",
-            "6  PDF",
-            "7  LaTeX & AI",
-            "8  Output",
-            "9  Databases",
+            _("sidebar_source"),
+            _("sidebar_pages"),
+            _("sidebar_formats"),
+            _("sidebar_design"),
+            _("sidebar_images"),
+            _("sidebar_pdf"),
+            _("sidebar_output"),
+            _("sidebar_databases"),
         ]
         if self.current_page in pages:
             idx = pages.index(self.current_page)
             next_idx = (idx + 1) % len(pages)
             # Skip hidden pages in simple mode
             mode = self._mode_toggle_var.get()
-            if mode == "simple" and pages[next_idx] not in ["1  Source", "3  Formats", "8  Output"]:
+            simple_pages = [_("sidebar_source"), _("sidebar_formats"), _("sidebar_output")]
+            if mode == "simple" and pages[next_idx] not in simple_pages:
                 next_idx = (next_idx + 1) % len(pages)
             self._switch_page(pages[next_idx])
 
     def _prev_tab(self):
         """Switch to previous tab."""
         pages = [
-            "1  Source",
-            "2  Pages",
-            "3  Formats",
-            "4  Design",
-            "5  Images",
-            "6  PDF",
-            "7  LaTeX & AI",
-            "8  Output",
-            "9  Databases",
+            _("sidebar_source"),
+            _("sidebar_pages"),
+            _("sidebar_formats"),
+            _("sidebar_design"),
+            _("sidebar_images"),
+            _("sidebar_pdf"),
+            _("sidebar_output"),
+            _("sidebar_databases"),
         ]
         if self.current_page in pages:
             idx = pages.index(self.current_page)
             prev_idx = (idx - 1) % len(pages)
             # Skip hidden pages in simple mode
             mode = self._mode_toggle_var.get()
-            if mode == "simple" and pages[prev_idx] not in ["1  Source", "3  Formats", "8  Output"]:
+            simple_pages = [_("sidebar_source"), _("sidebar_formats"), _("sidebar_output")]
+            if mode == "simple" and pages[prev_idx] not in simple_pages:
                 prev_idx = (prev_idx - 1) % len(pages)
             self._switch_page(pages[prev_idx])
 

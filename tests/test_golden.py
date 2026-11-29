@@ -16,7 +16,7 @@ import pageout.core.pipeline as pipeline
 import pageout.sources.notion_api as notion_api
 
 GOLDEN = Path(__file__).parent / "golden"
-TEXT_EXT = {".html", ".md", ".txt", ".json", ".tex"}
+TEXT_EXT = {".html", ".md", ".txt", ".json"}
 FULL = "a" * 32
 
 SCENARIOS = {
@@ -29,7 +29,6 @@ SCENARIOS = {
         fmt_md=True,
         fmt_txt=True,
         fmt_json=True,
-        fmt_tex=True,
     ),
     # database of two pages, sorted by date, combined files
     "database_combined": dict(
@@ -38,7 +37,6 @@ SCENARIOS = {
         sub_mode="Skip",
         fmt_html=True,
         fmt_md=True,
-        fmt_tex=True,
         combine=True,
         merged_name="All",
     ),
@@ -142,7 +140,6 @@ def test_token_never_written_to_outputs(tmp_path):
         fmt_html=True,
         fmt_json=True,
         fmt_md=True,
-        fmt_tex=True,
         fmt_txt=True,
     )
     for txt in collect(tmp_path).values():

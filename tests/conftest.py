@@ -59,11 +59,9 @@ def png_for(url: str) -> bytes:
 def _no_network(monkeypatch):
     """Tests never touch the network: image downloads return a tiny PNG chosen by URL."""
     import pageout.core.pipeline as pipeline
-    import pageout.ocr.gemini as gemini
 
     fake = lambda url, timeout=60: (png_for(url), "image/png")  # noqa: E731
     monkeypatch.setattr(pipeline, "download", fake)
-    monkeypatch.setattr(gemini, "download", fake)
 
 
 @pytest.fixture(autouse=True)

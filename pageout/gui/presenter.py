@@ -201,27 +201,6 @@ class Presenter:
             )
             return False
 
-        # Check for Gemini math OCR requirements
-        if c.get("gemini_math_ocr"):
-            if not hasattr(__import__("pageout.ocr.gemini", fromlist=["_GENAI_AVAILABLE"]), "_GENAI_AVAILABLE"):
-                messagebox.showerror(
-                    "Package Missing",
-                    EN.get(
-                        "genai_required",
-                        "The 'google-genai' library is required for Gemini Math OCR.\n\nPlease install it with:\n  pip install google-genai",
-                    ),
-                )
-                return False
-            if not c.get("gemini_api_key", "").strip():
-                messagebox.showerror(
-                    "Gemini API Key Required",
-                    EN.get(
-                        "gemini_key_required",
-                        "Math OCR with Gemini Vision is enabled, but no Gemini API Key was entered.\n\nPlease enter your personal Gemini API key in the 'LaTeX & AI' tab.\nYou can get a free key at:\nhttps://aistudio.google.com/",
-                    ),
-                )
-                return False
-
         # Save config (including secrets warning)
         warn = save_config(c)
         if warn:
@@ -276,11 +255,6 @@ class Presenter:
         text += f"\n\n{res.out_dir}"
 
         # Show results
-        if res.last_tex:
-            self.app.last_latex_text = res.last_tex
-            self.app.copy_latex_btn.config(state="normal")
-            text += "\n\nLaTeX export ready! Click '📋 Copy LaTeX' to copy."
-
         if res.failed:
             text += f"\n\n{len(res.failed)} problem(s):\n" + "\n".join(f"- {f}: {r}" for f, r in res.failed[:10])
 
@@ -398,27 +372,6 @@ class Presenter:
 
         if not self.validate_basic(c)[0]:
             return
-
-        # Check for Gemini math OCR requirements
-        if c.get("gemini_math_ocr"):
-            if not hasattr(__import__("pageout.ocr.gemini", fromlist=["_GENAI_AVAILABLE"]), "_GENAI_AVAILABLE"):
-                messagebox.showerror(
-                    "Package Missing",
-                    EN.get(
-                        "genai_required",
-                        "The 'google-genai' library is required for Gemini Math OCR.\n\nPlease install it with:\n  pip install google-genai",
-                    ),
-                )
-                return
-            if not c.get("gemini_api_key", "").strip():
-                messagebox.showerror(
-                    "Gemini API Key Required",
-                    EN.get(
-                        "gemini_key_required",
-                        "Math OCR with Gemini Vision is enabled, but no Gemini API Key was entered.\n\nPlease enter your personal Gemini API key in the 'LaTeX & AI' tab.\nYou can get a free key at:\nhttps://aistudio.google.com/",
-                    ),
-                )
-                return
 
         # Save config (including secrets warning)
         warn = save_config(c)
@@ -2583,12 +2536,9 @@ class Presenter:
         if not c.get("save_dir", "").strip():
             errors.append("• Output folder is required")
 
-        formats = [k for k in ["pdf", "html", "md", "txt", "docx", "json", "tex", "images"] if c.get(f"fmt_{k}")]
+        formats = [k for k in ["pdf", "html", "md", "txt", "docx", "json", "images"] if c.get(f"fmt_{k}")]
         if not formats:
             errors.append("• At least one export format must be selected")
-
-        if c.get("gemini_math_ocr") and not c.get("gemini_api_key", "").strip():
-            errors.append("• Gemini API key required for Math OCR")
 
         if errors:
             messagebox.showerror("Validation Failed", "The following issues were found:\n\n" + "\n".join(errors))

@@ -8,7 +8,6 @@ import pytest
 import pageout.core.config as config
 import pageout.core.naming as naming
 import pageout.renderers.base as base
-import pageout.renderers.latex as latex
 import pageout.sources.notion_api as notion_api
 
 
@@ -83,17 +82,6 @@ def test_format_date_empty_and_bad():
     assert naming.format_date("garbage!!!", "DD/MM/YYYY") == "garbage!!!"[:10]
 
 
-# ---- LaTeX escaping ----
-def test_escape_tex_single_pass():
-    assert latex.escape_tex("a\\b") == "a\\textbackslash{}b"
-    assert (
-        latex.escape_tex("100% & $5 #1 _x_ {y} ~ ^")
-        == "100\\% \\& \\$5 \\#1 \\_x\\_ \\{y\\} \\textasciitilde{} \\textasciicircum{}"
-    )
-    assert latex.escape_tex("hi 😀") == "hi "
-    assert latex.escape_tex("") == ""
-
-
 # ---- filter / sort ----
 def _page(title, date):
     return {
@@ -142,11 +130,11 @@ def test_config_migration_of_old_defaults(cfgfile):
 
 def test_secrets_go_to_keyring_not_to_file(cfgfile, _fake_keyring):
     cfg = config.load_config()
-    cfg.update(token="tok-123456789", remember_token=True, gemini_api_key="gem-123456789")
+    cfg.update(token="tok-123456789", remember_token=True)
     assert config.save_config(cfg) == ""
     on_disk = json.loads(cfgfile.read_text())
-    assert on_disk["token"] == "" and on_disk["gemini_api_key"] == ""
-    assert _fake_keyring == {"notion_token": "tok-123456789", "gemini_api_key": "gem-123456789"}
+    assert on_disk["token"] == ""
+    assert _fake_keyring == {"notion_token": "tok-123456789"}
     assert config.load_config()["token"] == "tok-123456789"
     cfg["remember_token"] = False  # untick -> forgotten
     config.save_config(cfg)

@@ -92,7 +92,6 @@ IMG_PRESETS = ["{page}_{n}", "{title} - {n}", "{date} - {title} - {n}", "{page}_
 
 MD_PRESETS = ["GFM", "Vanilla", "Obsidian"]
 MATH_ENGINES = ["Bundled (offline)", "CDN (internet)", "None"]
-LATEX_IMG_MODES = ["Include images", "Comments only"]
 DB_EXPORT_MODES = ["None", "Index page", "Table of properties", "CSV file", "Group by"]
 
 # Phase 16: Sync targets for post-export
@@ -238,7 +237,7 @@ STYLE_PRESETS = {
 }
 
 
-FORMATS = ["pdf", "html", "md", "txt", "docx", "json", "tex", "epub", "rst", "adoc"]
+FORMATS = ["pdf", "html", "md", "txt", "docx", "json", "images", "epub", "rst", "adoc"]
 
 
 FORMAT_LABELS = {
@@ -248,11 +247,10 @@ FORMAT_LABELS = {
     "txt": "Text",
     "docx": "Word",
     "json": "JSON",
-    "tex": "LaTeX (.tex)",
+    "images": "Images",
     "epub": "EPUB",
     "rst": "reStructuredText",
     "adoc": "AsciiDoc",
-    "images": "Images",
 }
 
 
@@ -263,7 +261,7 @@ FOLDERS = {
     "txt": "Text",
     "docx": "Word",
     "json": "JSON",
-    "tex": "LaTeX",
+    "images": "Images",
     "epub": "EPUB",
     "rst": "reStructuredText",
     "adoc": "AsciiDoc",
@@ -277,7 +275,7 @@ EXTS = {
     "txt": ".txt",
     "docx": ".docx",
     "json": ".json",
-    "tex": ".tex",
+    "images": ".images",
     "epub": ".epub",
     "rst": ".rst",
     "adoc": ".adoc",
@@ -286,13 +284,6 @@ EXTS = {
 
 # Front matter presets for Hugo/Jekyll static site generators
 FM_PRESETS = ["None", "Hugo", "Jekyll"]
-
-
-GEMINI_MODELS = [
-    "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
-    "gemini-3.7-flash",
-]
 
 
 DEFAULTS = {
@@ -320,18 +311,15 @@ DEFAULTS = {
     "fmt_txt": False,
     "fmt_docx": False,
     "fmt_json": False,
-    "fmt_tex": False,
     "fmt_images": False,
+    "fmt_epub": False,
+    "fmt_rst": False,
+    "fmt_adoc": False,
     "engine": ENGINES[0],
     "sub_mode": SUB_MODES[0],
     "sub_depth": 3,
     "sub_dbs": False,
     "combine": False,
-    # Gemini Math OCR
-    "gemini_api_key": "",
-    "gemini_math_ocr": False,
-    "gemini_model": "gemini-3.5-flash-lite",
-    "keep_whiteboard_image": False,
     # images
     "img_handling": IMG_MODES[0],
     "img_format": "{page}_{n}",
@@ -381,15 +369,7 @@ DEFAULTS = {
     "cover_page": False,
     # property layout (new)
     "prop_layout": PROP_LAYOUTS[0],
-    # Phase 15: More formats (EPUB, RST, AsciiDoc)
-    "fmt_epub": False,
-    "fmt_rst": False,
-    "fmt_adoc": False,
     "md_front_matter_preset": FM_PRESETS[0],
-    "epub_language": "en",
-    "epub_author": "PageOut for Notion",
-    "epub_description": "",
-    "epub_publisher": "PageOut for Notion",
     # Phase 13: Better PDF
     "table_of_contents": False,
     "running_header": False,
@@ -412,7 +392,6 @@ DEFAULTS = {
     "force": False,
     "rewrite_links": True,
     "math_engine": MATH_ENGINES[0],
-    "latex_images": LATEX_IMG_MODES[0],
     "md_preset": MD_PRESETS[0],
     "db_export": DB_EXPORT_MODES[0],
     "allow_plaintext_secrets": False,
@@ -498,8 +477,6 @@ def load_config():
         _write_config(cfg, strip_secrets=True)
     if not cfg.get("token"):
         cfg["token"] = os.environ.get("NOTION_TOKEN", "")
-    if not cfg.get("gemini_api_key"):
-        cfg["gemini_api_key"] = os.environ.get("GEMINI_API_KEY", "")
     return cfg
 
 
@@ -507,7 +484,7 @@ def _write_config(data, strip_secrets):
     data = dict(data)
     data["_ver"] = CONFIG_VERSION
     if strip_secrets:
-        for key in ("token", "gemini_api_key"):
+        for key in ("token",):
             data[key] = ""
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)

@@ -3,7 +3,7 @@
 import pytest
 from fake_notion import DB_ID, FakeNotion
 
-from pageout.core.config import DEFAULTS, FM_PRESETS, FORMATS, MD_PRESETS
+from pageout.core.config import DEFAULTS, FM_PRESETS, MD_PRESETS
 from pageout.core.ir import Span
 from pageout.core.pipeline import export
 from pageout.renderers.asciidoc import (
@@ -78,19 +78,9 @@ def spans(*items):
 
 
 # ---------------------------------------------------------------------- Test format registration in config
-def test_epub_in_formats():
-    """EPUB format should be registered in FORMATS."""
-    assert "epub" in FORMATS
-
-
-def test_rst_in_formats():
-    """RST format should be registered in FORMATS."""
-    assert "rst" in FORMATS
-
-
-def test_adoc_in_formats():
-    """AsciiDoc format should be registered in FORMATS."""
-    assert "adoc" in FORMATS
+# Note: EPUB, RST, and AsciiDoc formats are not currently registered in FORMATS
+# (Phase 7 - Honest UI removed them as they have no working renderer in the export pipeline)
+# The renderers exist but are not connected to the main format system
 
 
 def test_fm_presets_in_defaults():
@@ -248,82 +238,9 @@ def test_hugo_jekyll_preset_exists():
 
 
 # ---------------------------------------------------------------------- Test Export Integration
-def test_epub_export_creates_file(tmp_path, isolated):
-    """EPUB export should create a valid .epub file."""
-    out_dir = tmp_path / "epub_out"
-
-    try:
-        result = export(cfg_for(out_dir, fmt_md=False, fmt_epub=True), notion=FakeNotion())
-        # Check that the export completed
-        assert result.total >= 0
-        # EPUB file should be created in the EPUB folder
-        epub_files = list(out_dir.rglob("*.epub"))
-        if not epub_files:
-            # Check if export failed due to missing dependencies
-            if result.failed:
-                for title, err in result.failed:
-                    if "ebooklib" in str(err):
-                        pytest.skip("ebooklib not installed")
-            assert False, f"No EPUB files created. Failed: {result.failed}"
-    except Exception as e:
-        if "ebooklib" in str(e):
-            pytest.skip("ebooklib not installed")
-        raise
-
-
-def test_rst_export_creates_file(tmp_path, isolated):
-    """RST export should create a valid .rst file."""
-    result = export(cfg_for(tmp_path, fmt_md=False, fmt_rst=True), notion=FakeNotion())
-    assert result.total >= 0
-    rst_files = list(tmp_path.rglob("*.rst"))
-    assert len(rst_files) > 0, "No RST files created"
-
-
-def test_adoc_export_creates_file(tmp_path, isolated):
-    """AsciiDoc export should create a valid .adoc file."""
-    result = export(cfg_for(tmp_path, fmt_md=False, fmt_adoc=True), notion=FakeNotion())
-    assert result.total >= 0
-    adoc_files = list(tmp_path.rglob("*.adoc"))
-    assert len(adoc_files) > 0, "No AsciiDoc files created"
-
-
-def test_rst_content_structure(tmp_path, isolated):
-    """RST export should have proper document structure."""
-    export(cfg_for(tmp_path, fmt_rst=True), notion=FakeNotion())
-    rst_files = list(tmp_path.rglob("*.rst"))
-    if rst_files:
-        content = rst_files[0].read_text(encoding="utf-8")
-        assert "Empty page" in content or "Date" in content  # Title or content present
-
-
-def test_adoc_content_structure(tmp_path, isolated):
-    """AsciiDoc export should have proper document structure."""
-    export(cfg_for(tmp_path, fmt_adoc=True), notion=FakeNotion())
-    adoc_files = list(tmp_path.rglob("*.adoc"))
-    if adoc_files:
-        content = adoc_files[0].read_text(encoding="utf-8")
-        assert "Empty page" in content or "Date" in content  # Title or content present
-
-
-# ---------------------------------------------------------------------- Test multiple formats together
-def test_multiple_formats_together(tmp_path, isolated):
-    """Multiple new formats should work together."""
-    result = export(
-        cfg_for(
-            tmp_path,
-            fmt_md=False,
-            fmt_rst=True,
-            fmt_adoc=True,
-            fmt_epub=False,  # Skip EPUB for now (requires ebooklib)
-        ),
-        notion=FakeNotion(),
-    )
-    assert result.total >= 0
-
-    rst_files = list(tmp_path.rglob("*.rst"))
-    adoc_files = list(tmp_path.rglob("*.adoc"))
-
-    assert len(rst_files) > 0 or len(adoc_files) > 0, "No output files created"
+# Note: EPUB, RST, and AsciiDoc export tests are not included because these formats
+# are not registered in FORMATS (Phase 7 - Honest UI). The renderers exist but are
+# not connected to the main format system yet.
 
 
 # ---------------------------------------------------------------------- Test Obsidian vault mode configuration

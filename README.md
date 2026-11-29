@@ -5,9 +5,9 @@
 
 # PageOut for Notion
 
-**Export your beautiful Notion pages to PDF, HTML, Markdown, Word, and more** — with full control over styling, images, and formatting. Available as a desktop app **or** command-line tool.
+**Export your beautiful Notion pages to PDF, HTML, Markdown, Word, EPUB, reStructuredText, AsciiDoc, and more** — with full control over styling, images, and formatting. Available as a desktop app **or** command-line tool.
 
-> **Version 1.0.0-rc.1 (Release Candidate)** — everything is working and tested! Just needs a final checklist before the official 1.0.0 release.
+> **Version 1.0.0-rc.2 (Release Candidate)** — terminal-first distribution, lighter footprint, optional extras.
 
 ---
 
@@ -23,7 +23,7 @@ Whether you're a Notion power user, a student, a writer, or just someone who lov
 
 | What you get | Details |
 |-------------|---------|
-| **Multiple formats** | PDF, HTML, Markdown, Text, Word (.docx), JSON, LaTeX (.tex), and raw images |
+| **Multiple formats** | PDF, HTML, Markdown, Text, Word (.docx), JSON, EPUB, reStructuredText, AsciiDoc, and raw images |
 | **Beautiful output** | Clean layouts, math rendering, code highlighting, callouts, and more |
 | **Smart image handling** | Embed, save locally, or link to images. Customize filenames and captions! |
 | **Great for writers** | Page numbers, covers, headers, custom fonts, line spacing, and alignment |
@@ -34,30 +34,33 @@ Whether you're a Notion power user, a student, a writer, or just someone who lov
 
 ## Quick Start
 
-### Option 1: Easy GUI (Desktop App)
+### Option 1: One-line install (Windows)
 
-1. Install Python (if you haven't already)
-2. Open your terminal/PowerShell and run:
-
-```bash
-pip install -r requirements.txt
-playwright install chromium        # only if you want the "Browser" PDF engine
-python notion_exporter.py          # launches the friendly app!
+```powershell
+irm https://raw.githubusercontent.com/OWNER/REPO/main/install.ps1 | iex
 ```
 
-The app walks you through everything with helpful hints at every step. Simply paste your Notion page URL, pick your export format, and click "Export"!
+This downloads Python if needed, creates a venv, installs PageOut, adds `pageout` and `pageout-gui` to your PATH, and optionally launches the GUI.
 
-### Option 2: Command Line
-
-Perfect for automation or when you want to script things:
+### Option 2: pip / pipx (any platform)
 
 ```bash
-pageout export https://www.notion.so/<your-page> -f pdf,md -o ./export
-pageout export -c pageout.yaml   # use a settings file for recurring exports
-pageout export <url> -f md --md-preset obsidian --db-export index
+# In a virtual environment
+pip install pageout
+
+# Or with pipx (isolated, no venv management)
+pipx install pageout
 ```
 
-> **Tip:** Run `python notion_exporter.py` to see all the options, or check the full usage below.
+### Option 3: From source (development)
+
+```bash
+git clone https://github.com/OWNER/REPO
+cd REPO
+pip install -e .[gui,secure,yaml]    # editable install with all extras
+python -m pageout                   # GUI
+pageout --help                      # CLI
+```
 
 ---
 
@@ -72,7 +75,7 @@ That's it! The app will ask for your token once, then remember it securely on yo
 
 ## What Makes PageOut Special?
 
-**8 guided tabs** with clear explanations — no guesswork!
+**7 guided tabs** with clear explanations — no guesswork!
 
 - **Source** → Pick pages, databases, or URLs
 - **Pages** → Choose which pages to export
@@ -80,7 +83,6 @@ That's it! The app will ask for your token once, then remember it securely on yo
 - **Design** → Fonts, colors, layout, styling
 - **Images** → How images appear in your export
 - **PDF** → Page numbers, margins, covers
-- **LaTeX & AI** → Math OCR with Gemini
 - **Output** → Where files are saved
 
 ### Typography & Fonts
@@ -89,7 +91,7 @@ Choose from **45+ built-in fonts** or any font installed on your computer. Need 
 
 ### Math & Code
 
-- **Math**: Use bundled KaTeX for offline math rendering, or scan whiteboard photos with Gemini Vision
+- **Math**: Use bundled KaTeX for offline math rendering
 - **Code**: Beautiful syntax highlighting for all programming languages
 - **Tables & Lists**: Clean, readable formatting for complex content
 
@@ -157,17 +159,19 @@ pageout export --zip notion-export.zip -f html,md
 ### Install as Python app
 
 ```bash
-pip install -r requirements.txt
-python notion_exporter.py          # GUI mode
-python -m pageout export <url>     # CLI mode
+pip install pageout                    # CLI only
+pip install pageout[gui]               # with GUI
+pip install pageout[gui,secure,yaml]   # all features
 ```
 
-> **Note:** `pillow` is optional — only needed for custom icons.
+> **Note:** `pillow` (GUI) and `keyring` (secure storage) are optional extras.
 
 ### Development Setup
 
 ```bash
-pip install -r requirements-dev.txt
+git clone https://github.com/OWNER/REPO
+cd REPO
+pip install -e .[gui,secure,yaml,dev]
 python -m pytest -q                  # no network needed!
 ruff check pageout tests && ruff format --check pageout tests && mypy
 ```
@@ -176,31 +180,6 @@ Update golden files after intentional changes:
 ```bash
 UPDATE_GOLDEN=1 python -m pytest tests/test_golden.py
 ```
-
----
-
-## Build a Standalone App (Windows)
-
-### Option 1: PowerShell (Recommended)
-
-```powershell
-cd C:\Projects\Notion-Exporter
-.\build_exe.ps1            # builds dist\PageOut-for-Notion.exe
-```
-
-### Option 2: Command Prompt
-
-```cmd
-cd C:\Projects\Notion-Exporter
-build_exe.bat
-```
-
-### Using the .exe
-
-- The **API engine** works out of the box (fast, no browser needed)
-- The **Browser engine** gives pixel-perfect Notion looks:
-  - Run `playwright install chromium` once, or
-  - Copy a portable Chromium folder next to the .exe
 
 ---
 
@@ -246,18 +225,14 @@ defaults < ~/.notion_pdf_exporter/config.json < pageout.yaml < command flags
 
 ---
 
-## What's New in 1.0.0-rc.1
+## What's New in 1.0.0-rc.2
 
-Check out [CHANGELOG.md](CHANGELOG.md) for a complete list of new features:
-- New `pageout/` package with clean internal structure
-- Offline link rewriting for portable exports
-- Incremental sync to save time
-- Interactive CLI and Python hooks
-- Markdown presets (GFM, Vanilla, Obsidian)
-- Database exports as index, table, or CSV
-- Bundled KaTeX for math without internet
-- Real images in LaTeX exports
-- Secure keyring-based secrets storage
+Check out [CHANGELOG.md](CHANGELOG.md) for a complete list of changes:
+- Terminal-first distribution: `pip install pageout`, `pipx install pageout`, one-line Windows installer
+- Removed PyInstaller exe build; lighter dependency footprint
+- Optional extras: `gui`, `secure`, `yaml`, `pdf` (Browser engine)
+- KaTeX and icons bundled as package data via `importlib.resources`
+- Windows AppUserModelID for proper taskbar icon
 
 ---
 
@@ -266,8 +241,7 @@ Check out [CHANGELOG.md](CHANGELOG.md) for a complete list of new features:
 ```
 pageout/core/        config, naming, pipeline, cache, database
 pageout/sources/     notion_api, notion_ir, notion_zip
-pageout/renderers/   html, pdf, markdown, txt, docx, latex
-pageout/ocr/         gemini (Math OCR)
+pageout/renderers/   html, pdf, markdown, txt, docx, epub, rst, adoc
 pageout/gui/         Tkinter desktop app
 tests/               80+ tests with no network required
 ```
@@ -291,7 +265,7 @@ MIT — feel free to use, modify, and share!
 ## Ready to go?
 
 1. **Get your Notion token** (2 minutes)
-2. **Install PageOut** (Python or download the .exe)
+2. **Install PageOut** (`pip install pageout`, `pipx install pageout`, or the one-line Windows installer)
 3. **Export something beautiful** and share it with the world!
 
 Happy exporting!

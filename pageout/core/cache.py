@@ -10,7 +10,6 @@ CACHE_VERSION = 1
 # settings that do NOT change the content of an exported file
 _IGNORED = {
     "token",
-    "gemini_api_key",
     "remember_token",
     "allow_plaintext_secrets",
     "workers",

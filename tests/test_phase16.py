@@ -226,7 +226,6 @@ def test_result_has_sync_fields():
         total=5,
         failed=[],
         skipped=0,
-        last_tex="",
         timing=TimingReport(),
     )
 
@@ -255,7 +254,6 @@ def test_result_with_sync_data():
         total=10,
         failed=[],
         skipped=2,
-        last_tex="",
         timing=TimingReport(),
         sync_target="Local folder",
         sync_message="Synced 10 files to /mnt/network/backup",

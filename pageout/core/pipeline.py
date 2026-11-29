@@ -34,7 +34,6 @@ from pageout.core.config import (
     FORMATS,
     ICON_MODES,
     IMG_MODES,
-    LATEX_IMG_MODES,
     OUTPUT_MODES,
     SUB_MODES,
 )
@@ -70,15 +69,11 @@ from pageout.core.naming import build_name, clean_filename, format_date
 from pageout.core.resolver import Resolver
 from pageout.core.secrets import redact
 from pageout.plugins.hooks import Hooks
-from pageout.renderers.asciidoc import build_asciidoc
 from pageout.renderers.base import R
 from pageout.renderers.docx import build_docx
-from pageout.renderers.epub import build_epub
 from pageout.renderers.html import _page_icon_html, blocks_html, esc, props_html, wrap_html
-from pageout.renderers.latex import blocks_tex, build_complete_latex, escape_tex
 from pageout.renderers.markdown import blocks_md, md_front_matter
 from pageout.renderers.pdf import launch_context, pdf_kwargs, remove_blank_pages, render_notion_page
-from pageout.renderers.rst import build_rst
 from pageout.renderers.txt import blocks_txt
 from pageout.sources.notion_api import (
     api,
@@ -127,7 +122,7 @@ class Exporter:
         self.all_props = list(all_props or [])
         self.shown_props = list(shown_props or [])
         self._log_fn, self.progress = log, progress
-        self._secrets = [cfg.get("token", ""), cfg.get("gemini_api_key", "")]
+        self._secrets = [cfg.get("token", "")]
         self.hooks = hooks or Hooks()
         self.resolver = None
         self.hash_paths = {}
@@ -137,8 +132,6 @@ class Exporter:
         self.cache = {}
         self.used_paths = set()
         self.failed = []
-        self.last_tex = ""
-        self._tex_body = ""
         self._lock = threading.RLock()
         # Initialize timing
         self.timing = None
@@ -370,36 +363,13 @@ class Exporter:
             img.url = fresh
             return download(fresh)
 
-    _TEX_OK = (".png", ".jpg", ".jpeg", ".pdf")
-
-    def _to_png(self, img):
-        """LaTeX only reads PNG/JPG/PDF: convert other bitmap formats (webp, gif, ...) to PNG."""
-        try:
-            from PIL import Image
-
-            im = Image.open(io.BytesIO(img.bytes))
-            buf = io.BytesIO()
-            im.convert("RGBA" if im.mode in ("RGBA", "LA", "P") else "RGB").save(buf, "PNG")
-            img.bytes, img.ext, img.opt_bytes = buf.getvalue(), ".png", None
-        except Exception:
-            pass
-
     def prepare_images(self, it):
         c = self.cfg
         handling = c["img_handling"]
         engine_api = c["engine"] == ENGINES[0]
-        tex_files = c.get("fmt_tex", False) and c.get("latex_images") == LATEX_IMG_MODES[0]
-        save_files = (
-            c["fmt_images"] or handling == IMG_MODES[1] or tex_files or (handling == IMG_MODES[0] and c["fmt_md"])
-        )
+        save_files = c["fmt_images"] or handling == IMG_MODES[1] or (handling == IMG_MODES[0] and c["fmt_md"])
         embed_pdf = c["fmt_pdf"] and engine_api and handling == IMG_MODES[0]
-        need_bytes = (
-            save_files
-            or c["fmt_docx"]
-            or c.get("gemini_math_ocr", False)
-            or embed_pdf
-            or (handling == IMG_MODES[0] and c["fmt_html"])
-        )
+        need_bytes = save_files or c["fmt_docx"] or embed_pdf or (handling == IMG_MODES[0] and c["fmt_html"])
         if not need_bytes:
             return
         imgs = []
@@ -446,8 +416,6 @@ class Exporter:
                 if not img.bytes:
                     continue
                 try:
-                    if tex_files and img.ext not in self._TEX_OK:
-                        self._to_png(img)
                     img.sha256 = hashlib.sha256(img.bytes).hexdigest()
                     with self._lock:
                         existing = self.hash_paths.get(img.sha256)
@@ -556,12 +524,6 @@ class Exporter:
         lines += blocks_txt(self.document(it).blocks)
         return "\n".join(lines) + "\n"
 
-    def text_tex(self, it, base_dir):
-        r = R(self.cfg, "tex", base_dir, self.resolver)
-        body = blocks_tex(self.document(it).blocks, r, self.document(it), base_dir, self.log)
-        self._tex_body = body
-        return build_complete_latex(it.title, self.prop_rows(it), body, self.cfg)
-
     def _clean_pdf(self, path):
         if not self.cfg.get("remove_blank_pages", True):
             return
@@ -636,7 +598,7 @@ class Exporter:
             write_csv(path, items, date_fmt, self.props_of)
             self.log(f"Database CSV written: {path}")
             return
-        first = next((f for f in ("html", "md", "pdf", "docx", "txt", "tex", "json") if f in formats), None)
+        first = next((f for f in ("html", "md", "pdf", "docx", "txt", "json") if f in formats), None)
         if first is None:
             self.log("Index page skipped: tick at least one export format.")
             return
@@ -664,7 +626,7 @@ class Exporter:
             self.log("Group by: no property specified, skipping.")
             return
 
-        first = next((f for f in ("html", "md", "pdf", "docx", "txt", "tex", "json") if f in formats), None)
+        first = next((f for f in ("html", "md", "pdf", "docx", "txt", "json") if f in formats), None)
         if first is None:
             self.log("Group by export: skipping, no valid export format selected.")
             return
@@ -813,7 +775,9 @@ class Exporter:
             submit(k)  # while the previous one is being rendered
 
         hide_names = [n for n in self.all_props if n not in self.shown_props] if self.all_props else []
-        made_pdfs, combined_html, combined_md, made_tex = [], [], [], []
+        made_pdfs, combined_html, combined_md = [], [], []
+        html_root = os.path.join(c["save_dir"], FOLDERS["html"])
+        md_root = os.path.join(c["save_dir"], FOLDERS["md"])
         tmp = tempfile.mkdtemp(prefix="notion_export_")
         pw = browser = ctx = None
         try:
@@ -821,10 +785,6 @@ class Exporter:
                 pw = sync_playwright().start()
                 pcfg = dict(c, use_login=bool(c["use_login"]) and not use_api_pdf)
                 browser, ctx = launch_context(pw, pcfg)
-
-            html_root = os.path.join(c["save_dir"], FOLDERS["html"])
-            md_root = os.path.join(c["save_dir"], FOLDERS["md"])
-            tex_root = os.path.join(c["save_dir"], FOLDERS["tex"])
 
             # Determine PDF workers for parallel processing
             pdf_workers = max(1, min(int(c.get("workers", 4)), total)) if "pdf" in formats else 1
@@ -955,36 +915,6 @@ class Exporter:
                                 }
                                 with open(path, "w", encoding="utf-8") as f:
                                     json.dump(data, f, ensure_ascii=False, indent=2, default=str)
-                            elif fmt == "tex":
-                                tex_code = self.text_tex(it, os.path.dirname(path))
-                                with open(path, "w", encoding="utf-8") as f:
-                                    f.write(tex_code)
-                                made_tex.append((it.title, path, self._tex_body))
-                                self.last_tex = tex_code
-                            elif fmt == "epub":
-                                r = R(c, "epub", os.path.dirname(path), self.resolver, path)
-                                icon_text = self._page_icon_text(it)
-                                build_epub(
-                                    it.title,
-                                    icon_text,
-                                    self.prop_rows(it),
-                                    self.document(it).blocks,
-                                    r,
-                                    path,
-                                    c,
-                                )
-                            elif fmt == "rst":
-                                rst_content = build_rst(
-                                    it.title, self.prop_rows(it), self.document(it).blocks, R(c, "rst"), c
-                                )
-                                with open(path, "w", encoding="utf-8") as f:
-                                    f.write(rst_content)
-                            elif fmt == "adoc":
-                                adoc_content = build_asciidoc(
-                                    it.title, self.prop_rows(it), self.document(it).blocks, R(c, "adoc"), c
-                                )
-                                with open(path, "w", encoding="utf-8") as f:
-                                    f.write(adoc_content)
                         except LoginRequired:
                             raise
                         except Exception as e:
@@ -1053,13 +983,6 @@ class Exporter:
         if combined_md:
             with open(os.path.join(md_root, name + ".md"), "w", encoding="utf-8") as f:
                 f.write("\n\n---\n\n".join(combined_md))
-        if made_tex and c["combine"]:
-            combined_tex_sections = []
-            for it_title, _, body_code in made_tex:
-                combined_tex_sections.append(f"\\clearpage\n\\section{{{escape_tex(it_title)}}}\n\n" + body_code)
-            with open(os.path.join(tex_root, name + ".tex"), "w", encoding="utf-8") as f:
-                f.write(build_complete_latex(name, [], "\n\n".join(combined_tex_sections), c))
-
         try:
             self._write_db_export(items, formats)
         except Exception as e:
@@ -1106,7 +1029,6 @@ class Result:
     total: int
     failed: list = field(default_factory=list)
     skipped: int = 0
-    last_tex: str = ""
     timing: TimingReport | None = None
     profile_timing: bool = False
     # Phase 16: Sync result
@@ -1171,7 +1093,6 @@ def export(
         total,
         failed,
         ex.skipped,
-        ex.last_tex,
         timing=timing,
         profile_timing=profile,
         sync_target=sync_report.target if sync_report else "None",

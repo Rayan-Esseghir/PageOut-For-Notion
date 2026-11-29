@@ -21,7 +21,6 @@ from pageout.core.config import (
     APP_STAGE,
     APP_VERSION,
     CAPTION_FMTS,
-    CONFIG_FILE,
     DATE_PRESETS,
     DB_EXPORT_MODES,
     DEFAULTS,
@@ -29,12 +28,10 @@ from pageout.core.config import (
     FONT_CATALOG,
     FORMAT_LABELS,
     FORMATS,
-    GEMINI_MODELS,
     HEAD_ALIGNS,
     ICON_MODES,
     IMG_MODES,
     IMG_PRESETS,
-    LATEX_IMG_MODES,
     LINK_MODES,
     MATH_ENGINES,
     MD_PRESETS,
@@ -54,8 +51,8 @@ from pageout.core.config import (
 )
 from pageout.core.errors import Cancelled
 from pageout.core.naming import build_name
-from pageout.core.paths import resource_path
 from pageout.core.pipeline import Exporter, export
+from pageout.core.resources import app_icon_ico, app_icon_png
 from pageout.core.secrets import keyring_available, redact
 from pageout.gui.i18n import _
 from pageout.gui.shell import create_shell
@@ -67,34 +64,9 @@ from pageout.gui.widgets import (
     ScrollFrame,  # noqa: F401
     create_tool_tip,
 )
-from pageout.ocr.gemini import _GENAI_AVAILABLE
 from pageout.renderers.html import _HEX_RE
 from pageout.renderers.pdf import login_to_notion
 from pageout.sources.notion_api import load_property_names, page_fields
-
-
-def _make_programmatic_icon():
-    """Generate a small Notion-style 'N' icon as a PhotoImage (Tkinter)."""
-    try:
-        from PIL import Image, ImageDraw, ImageFont, ImageTk
-
-        size = 64
-        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-        # Rounded square background
-        margin = 4
-        draw.rounded_rectangle([margin, margin, size - margin, size - margin], radius=12, fill="#000000")
-        # White "N"
-        try:
-            font = ImageFont.truetype("arial.ttf", 38)
-        except Exception:
-            font = ImageFont.load_default()
-        bbox = draw.textbbox((0, 0), "N", font=font)
-        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        draw.text(((size - tw) / 2 - bbox[0], (size - th) / 2 - bbox[1]), "N", fill="white", font=font)
-        return ImageTk.PhotoImage(img)
-    except Exception:
-        return None
 
 
 def _windows_integration():
@@ -113,40 +85,32 @@ def _windows_integration():
 
 def apply_icon(root):
     """
-    Set the window icon.  Search order:
-      1. assets/pageout.ico  (custom PageOut multi-res icon - best on Windows)
-      2. assets/icon.ico     (backward compatibility)
-      3. assets/icon.png     (cross-platform)
-      4. assets/icon.jpg     (project has this)
-      5. Programmatic PIL icon
-      6. No icon (silent fallback)
+    Set the window icon using the bundled pageout.ico.
+    Falls back to icon.png if .ico is not available.
+    On Windows, uses iconbitmap for proper alpha support.
     """
-    # Try custom PageOut icon first, then fall back to old names
-    # Icons are in the assets/ subdirectory
-    assets_dir = resource_path("").parent / "pageout" / "assets"
-    for name in ("pageout", "icon"):
-        for ext in (".ico", ".png", ".jpg", ".jpeg"):
-            p = assets_dir / (name + ext)
-            if p.exists():
-                try:
-                    if ext == ".ico":
-                        root.iconbitmap(str(p))
-                        return
-                    else:
-                        from PIL import Image, ImageTk
+    try:
+        # Try the bundled .ico file first (best for Windows)
+        ico_path = app_icon_ico()
+        if ico_path.exists():
+            root.iconbitmap(str(ico_path))
+            return
+    except Exception:
+        pass
 
-                        img = Image.open(str(p)).resize((64, 64), Image.LANCZOS)
-                        ph = ImageTk.PhotoImage(img)
-                        root.iconphoto(True, ph)
-                        root._icon_ref = ph  # keep reference
-                        return
-                except Exception:
-                    continue
-    # Programmatic fallback
-    ph = _make_programmatic_icon()
-    if ph:
-        root.iconphoto(True, ph)
-        root._icon_ref = ph
+    try:
+        # Fall back to .png icon via PIL
+        png_path = app_icon_png()
+        if png_path.exists():
+            from PIL import Image, ImageTk
+
+            img = Image.open(str(png_path)).resize((64, 64), Image.LANCZOS)
+            ph = ImageTk.PhotoImage(img)
+            root.iconphoto(True, ph)
+            root._icon_ref = ph  # keep reference
+    except Exception:
+        # Silent fallback - no icon
+        pass
 
 
 class App:
@@ -208,7 +172,6 @@ class App:
         self.loaded_props, self.loaded_pages, self.loaded_source = [], [], ""
         self.q = queue.Queue()
         self.cancel = threading.Event()
-        self.last_latex_text = None
         self._tooltips = []  # Track tooltips for delay updates
         self.build()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -351,9 +314,8 @@ class App:
                     out = item[1]
                     count = item[2]
                     failed = item[3]
-                    last_tex = item[4] if len(item) > 4 else ""
-                    skipped = item[5] if len(item) > 5 else 0
-                    timing_summary = item[6] if len(item) > 6 else None
+                    skipped = item[4] if len(item) > 4 else 0
+                    timing_summary = item[5] if len(item) > 5 else None
                     self.set_running(False)
                     text = f"Exported {count - skipped} page(s)."
                     if skipped:
@@ -361,10 +323,6 @@ class App:
                     if timing_summary:
                         text += f"\n\nTiming: {timing_summary}"
                     text += f"\n\n{out}"
-                    if last_tex:
-                        self.last_latex_text = last_tex
-                        self.copy_latex_btn.config(state="normal")
-                        text += "\n\nLaTeX export ready! Click '📋 Copy LaTeX' to copy."
                     if failed:
                         text += f"\n\n{len(failed)} problem(s):\n" + "\n".join(f"- {f}: {r}" for f, r in failed[:10])
                     messagebox.showinfo("Done", text)
@@ -385,22 +343,6 @@ class App:
             pass
         self.root.after(100, self.poll)
 
-    def save_gemini_key(self):
-        c = self.collect()
-        warn = save_config(c)
-        where = "the OS keyring" if keyring_available() else CONFIG_FILE
-        messagebox.showinfo("Key Saved", warn or f"Gemini API key saved to {where}.")
-
-    def copy_latex(self):
-        if not getattr(self, "last_latex_text", None):
-            messagebox.showinfo(
-                "Copy LaTeX", "No LaTeX export is available yet. Run an export with 'LaTeX (.tex)' selected."
-            )
-            return
-        self.root.clipboard_clear()
-        self.root.clipboard_append(self.last_latex_text)
-        messagebox.showinfo("Copied to Clipboard", "Complete LaTeX document copied to clipboard!")
-
     def start_export(self):
         try:
             c = self.collect()
@@ -412,22 +354,6 @@ class App:
         if not c["save_dir"].strip():
             messagebox.showerror("Missing folder", "Choose an output folder on the Output tab.")
             return
-        if c.get("gemini_math_ocr"):
-            if not _GENAI_AVAILABLE:
-                messagebox.showerror(
-                    "Package Missing",
-                    "The 'google-genai' library is required for Gemini Math OCR.\n\n"
-                    "Please install it with:\n  pip install google-genai",
-                )
-                return
-            if not c.get("gemini_api_key", "").strip():
-                messagebox.showerror(
-                    "Gemini API Key Required",
-                    "Math OCR with Gemini Vision is enabled, but no Gemini API Key was entered.\n\n"
-                    "Please enter your personal Gemini API key in the 'LaTeX & OCR' tab.\n"
-                    "You can get a free key at:\nhttps://aistudio.google.com/",
-                )
-                return
         warn = save_config(c)
         if warn:
             messagebox.showwarning("Secrets not saved", warn)
@@ -457,11 +383,11 @@ class App:
                     shown_props=shown,
                 )
                 timing_summary = res.timing.summary() if res.timing else None
-                self.q.put(("done", res.out_dir, res.total, res.failed, res.last_tex, res.skipped, timing_summary))
+                self.q.put(("done", res.out_dir, res.total, res.failed, res.skipped, timing_summary))
             except Cancelled:
                 self.q.put(("cancelled",))
             except Exception as e:
-                self.q.put(("error", redact(e, [c.get("token", ""), c.get("gemini_api_key", "")])))
+                self.q.put(("error", redact(e, [c.get("token", "")])))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -813,8 +739,6 @@ class App:
         self.export_btn.pack(side="left")
         self.cancel_btn = ttk.Button(run, text="Cancel", command=self.cancel_export, state="disabled")
         self.cancel_btn.pack(side="left", padx=8)
-        self.copy_latex_btn = ttk.Button(run, text="📋 Copy LaTeX", command=self.copy_latex, state="disabled")
-        self.copy_latex_btn.pack(side="left")
         self.status = tk.StringVar()
         ttk.Label(run, textvariable=self.status).pack(side="right")
         # Queue status indicator
@@ -1166,50 +1090,6 @@ class App:
         self.field(g, _("position"), self.combo(g, "page_num_position", PAGENUM_POS, width=18))
         self.field(g, _("format"), self.combo(g, "page_num_format", PAGENUM_FMT, width=18))
 
-    def build_latex_page(self, parent):
-        """Build the LaTeX & AI page (tab 7)."""
-        V = self.V
-        g = self.group(parent, _("latex"))
-        self.tick(g, "fmt_tex", _("export_latex"), "Compile with pdflatex (xelatex for Arabic).")
-        self.field(
-            g,
-            _("images_in_tex"),
-            self.combo(g, "latex_images", LATEX_IMG_MODES, width=20),
-            "Include = images are saved next to the .tex (webp/gif are converted to PNG).",
-        )
-        cb = ttk.Frame(g)
-        ttk.Button(cb, text=_("copy_latex"), command=self.copy_latex).pack(side="left")
-        self.field(g, _("clipboard_copy_done"), cb)
-        g = self.group(parent, _("gemini_ocr"))
-        self.note(
-            g,
-            "Each user enters their own key. It is stored in the OS keyring "
-            "(or in ~/.notion_pdf_exporter/config.json only if you allowed plain text).",
-        )
-        kf = ttk.Frame(g)
-        self.gemini_key_entry = ttk.Entry(kf, textvariable=V["gemini_api_key"], show="•")
-        self.gemini_key_entry.pack(side="left", fill="x", expand=True)
-        self.show_gemini_key = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            kf,
-            text=_("show"),
-            variable=self.show_gemini_key,
-            command=lambda: self.gemini_key_entry.config(show="" if self.show_gemini_key.get() else "•"),
-        ).pack(side="left", padx=6)
-        ttk.Button(kf, text=_("save"), command=self.save_gemini_key).pack(side="left")
-        ttk.Button(kf, text=_("get_key"), command=lambda: webbrowser.open("https://aistudio.google.com/")).pack(
-            side="left", padx=6
-        )
-        self.field(g, _("api_key"), kf)
-        self.tick(g, "gemini_math_ocr", _("scan_images"))
-        self.field(
-            g,
-            _("model"),
-            self.combo(g, "gemini_model", GEMINI_MODELS, state="normal"),
-            "You can type any Gemini model name here.",
-        )
-        self.tick(g, "keep_whiteboard_image", _("keep_whiteboard"))
-
     def build_output_page(self, parent):
         """Build the Output page (tab 8)."""
         V = self.V
@@ -1270,9 +1150,7 @@ class App:
             ttk.Button(g, text=_("manage_sources"), command=self.presenter.manage_sources),
             "Add, edit, or delete saved database sources with their export settings.",
         )
-        ttk.Button(g, text=_("add_source"), command=self.presenter.show_add_source_dialog).pack(
-            side="left", padx=4
-        )
+        ttk.Button(g, text=_("add_source"), command=self.presenter.show_add_source_dialog).pack(side="left", padx=4)
 
     def run(self):
         self.root.mainloop()
