@@ -58,12 +58,6 @@ function Uninstall-PageOut {
         Remove-Item -Recurse -Force $InstallDir
     }
 
-    # Remove shim if it exists in PATH
-    $ShimPath = Join-Path $BinDir 'pageout.cmd'
-    if (Test-Path $ShimPath) {
-        Remove-Item -Recurse -Force $InstallDir
-    }
-
     # Remove from user PATH if added
     $RegPath = 'HKCU:\Environment'
     if (Test-Path $RegPath) {
@@ -119,17 +113,11 @@ function Install-PageOut {
     }
 
     # Create pageout.cmd
-    $PageoutCmd = @"
-@echo off
-@" + "`n" + '@"$VenvDir\Scripts\python.exe" -m pageout %*' + "`n"
-@"
+    $PageoutCmd = "@echo off`n" + "`"$VenvDir\Scripts\python.exe`" -m pageout %*"
     Set-Content -Path (Join-Path $BinDir 'pageout.cmd') -Value $PageoutCmd
 
     # Create pageout-gui.cmd
-    $PageoutGuiCmd = @"
-@echo off
-@" + "`n" + '@"$VenvDir\Scripts\python.exe" -m pageout.gui.app %*' + "`n"
-"@
+    $PageoutGuiCmd = "@echo off`n" + "`"$VenvDir\Scripts\python.exe`" -m pageout.gui.app %*"
     Set-Content -Path (Join-Path $BinDir 'pageout-gui.cmd') -Value $PageoutGuiCmd
 
     # Add to PATH if not already there

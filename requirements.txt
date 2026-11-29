@@ -1,9 +1,11 @@
 notion-client>=2.2
-playwright>=1.40
 pypdf>=4.0
 python-docx>=1.0
-pillow>=10.0
-google-genai>=1.0
-keyring>=24          # tokens in the OS keyring
-pyyaml>=6            # pageout.yaml settings files
-# build only:  pip install pyinstaller
+
+# Optional extras (use pyproject.toml instead):
+# secure = keyring>=24
+# yaml = pyyaml>=6
+# gui = pillow>=10.0
+# pdf = playwright>=1.40
+# dev = pytest, ruff, mypy + the above
+# build only:  pip install build
