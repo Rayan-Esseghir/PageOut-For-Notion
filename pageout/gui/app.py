@@ -766,7 +766,6 @@ class App:
         The shell handles sidebar navigation and page frames.
         This method sets up styles, mouse wheel, summary bar, and bottom bar (run/progress/log).
         """
-        V = self.V
         style = ttk.Style()
         try:
             if sys.platform.startswith("win"):

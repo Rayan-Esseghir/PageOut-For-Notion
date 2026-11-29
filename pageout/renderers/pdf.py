@@ -9,7 +9,17 @@ from urllib.parse import quote as _quote
 from playwright.sync_api import sync_playwright
 
 from pageout.core import paths as _paths  # noqa: F401  (side effect: portable Chromium folder)
-from pageout.core.config import DEFAULTS, FONT_CATEGORY, GOOGLE_FONTS, LINK_MODES, MATH_ENGINES, PAGENUM_FMT, PAGENUM_POS, SAME_AS_BODY, PROFILE_DIR
+from pageout.core.config import (
+    DEFAULTS,
+    FONT_CATEGORY,
+    GOOGLE_FONTS,
+    LINK_MODES,
+    MATH_ENGINES,
+    PAGENUM_FMT,
+    PAGENUM_POS,
+    PROFILE_DIR,
+    SAME_AS_BODY,
+)
 from pageout.core.errors import LoginRequired
 
 esc = _html.escape
