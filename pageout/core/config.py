@@ -6,7 +6,7 @@ import os
 APP_NAME = "PageOut for Notion"
 
 
-APP_VERSION = "1.0.0-rc.1"
+APP_VERSION = "1.0.0-rc.4"
 
 
 APP_STAGE = "RC"

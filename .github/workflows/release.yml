@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag such as v1.0.0 (or v1.0.0-rc.2) to run tests, build wheel/sdist, and publish release.
+# Push a tag such as v1.0.0 (or v1.0.0-rc.4) to run tests, build wheel/sdist, and publish release.
 on:
   push:
     tags: ["v*"]

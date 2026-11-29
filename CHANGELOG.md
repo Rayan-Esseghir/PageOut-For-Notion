@@ -1,8 +1,27 @@
 # Changelog
 
+## [1.0.0-rc.4]
+
+### Removed
+- Version bump from rc.2 to rc.4
+
+### Fixed
+- None
+
+### Changed
+- Updated version to 1.0.0-rc.4
+
+## [1.0.0-rc.3]
+
+### Fixed
+- Avoid Chromium in unit tests and run Linux CI tests under xvfb
+- Make mypy checks cross-platform for Linux and optional keyring
+- Fix remaining mypy type errors in core
+- Sort ScrollFrame import in pageout.gui.app
+- Re-export ScrollFrame in pageout.gui.app
+
 ## [1.0.0-rc.2]
 
-### Phase 8: Terminal-First Packaging and Distribution
 - Terminal-first distribution: `pip install pageout`, `pipx install pageout`, one-line Windows installer (install.ps1)
 - Removed PyInstaller exe build; lighter dependency footprint
 - Optional extras: `gui`, `secure`, `yaml`, `pdf` (Browser engine)
