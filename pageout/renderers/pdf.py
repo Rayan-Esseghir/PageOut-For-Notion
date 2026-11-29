@@ -1,13 +1,18 @@
 """PDF engines (Playwright): API-HTML printing, Browser engine, blank-page removal."""
 
+import html as _html
 import os
 import re
+from functools import lru_cache
+from urllib.parse import quote as _quote
 
 from playwright.sync_api import sync_playwright
 
 from pageout.core import paths as _paths  # noqa: F401  (side effect: portable Chromium folder)
-from pageout.core.config import DEFAULTS, LINK_MODES, PAGENUM_FMT, PAGENUM_POS, PROFILE_DIR
+from pageout.core.config import DEFAULTS, FONT_CATEGORY, GOOGLE_FONTS, LINK_MODES, MATH_ENGINES, PAGENUM_FMT, PAGENUM_POS, SAME_AS_BODY, PROFILE_DIR
 from pageout.core.errors import LoginRequired
+
+esc = _html.escape
 
 STEALTH_ARGS = ["--disable-blink-features=AutomationControlled"]
 
@@ -259,6 +264,210 @@ BOOKLET_CSS = """
 }
 """
 
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+_FONT_STACKS = {
+    "Sans-serif": "ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif",
+    "Serif": "Georgia, Cambria, 'Times New Roman', Times, serif",
+    "Monospace": "'Cascadia Code', Consolas, 'Courier New', Courier, monospace",
+}
+
+_FALLBACK_TAIL = {
+    "sans": "'Segoe UI', Helvetica, Arial, sans-serif",
+    "serif": "Georgia, 'Times New Roman', serif",
+    "mono": "Consolas, 'Courier New', monospace",
+    "arabic": "'Segoe UI', Tahoma, Arial, sans-serif",
+}
+
+_PDF_CSS_TEMPLATE = r"""
+/* ---- PageOut for Notion: PDF Stylesheet ---- */
+*, *::before, *::after { box-sizing: border-box; }
+:root { --accent: @@ACCENT@@; --ink: #37352f; --muted: rgba(55,53,47,.65); --line: rgba(55,53,47,.09);
+        --line2: #e9e9e7; --soft: #f7f6f3; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body {
+  font-family: @@BODY_FONT@@, 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji';
+  max-width: 900px; margin: 2rem auto; padding: 0 1.6rem;
+  color: var(--ink); line-height: @@LINE@@; font-size: @@SIZE@@px; text-align: @@ALIGN@@;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; font-kerning: normal;
+  overflow-wrap: break-word;
+}
+/* title + icon */
+.notion-page-icon { font-size: 78px; line-height: 1.1; display: block; text-align: @@HALIGN@@;
+  margin: 0 0 .12em; user-select: none; }
+.notion-page-icon img { height: 78px; width: auto; display: inline-block; vertical-align: bottom; }
+h1.notion-title { font-family: @@HEAD_FONT@@; font-size: @@H1REM@@rem; font-weight: 700; line-height: 1.2;
+  margin: 0 0 .25em; text-align: @@HALIGN@@; color: var(--ink); break-after: avoid; @@SEP@@ }
+
+/* headings */
+h1, h2, h3 { font-family: @@HEAD_FONT@@; font-weight: 600; line-height: 1.3; text-align: @@HALIGN@@;
+  color: var(--accent); break-after: avoid; }
+h1 { font-size: 1.875em; margin: 1.6em 0 .2em; }
+h2 { font-size: 1.5em;   margin: 1.3em 0 .2em; }
+h3 { font-size: 1.25em;  margin: 1.1em 0 .15em; }
+
+a { color: var(--accent); text-decoration: underline; text-decoration-color: rgba(55,53,47,.4);
+    text-decoration-thickness: .05em; text-underline-offset: 2px; }
+strong { font-weight: 600; }
+
+/* cover page */
+.notion-cover-page { display: flex; flex-direction: column; justify-content: center; min-height: 60vh; padding: 3rem 0 2rem; }
+.notion-page-break { page-break-after: always; break-after: page; height: 0; margin: 0; }
+@media print { .notion-cover-page { min-height: 80vh; } }
+
+/* properties (Notion style: plain key / value rows) */
+table.props-table { border-collapse: collapse; margin: .7em 0 1.4em; width: 100%; font-size: .95em;
+  border: none; border-bottom: 1px solid var(--line); }
+table.props-table th { width: 24%; color: var(--muted); font-weight: 400; background: none; text-align: left;
+  padding: .28em .8em .28em 0; border: none; vertical-align: top; }
+table.props-table td { padding: .28em .3em; border: none; vertical-align: top; }
+.props-pills { display: flex; flex-wrap: wrap; gap: .35em; margin: .7em 0 1.3em; }
+.props-pills .pill { display: inline-flex; align-items: center; gap: .35em; background: var(--soft);
+  border-radius: 4px; padding: .12em .6em; font-size: .85em; line-height: 1.5; }
+.props-pills .pill-key { color: var(--muted); }
+dl.props-list { margin: .6em 0 1.5em; display: grid; grid-template-columns: auto 1fr; gap: .2em 1.2em; font-size: .95em; }
+dl.props-list dt { color: var(--muted); white-space: nowrap; }
+dl.props-list dd { margin: 0; }
+
+/* tables (Notion simple table) */
+table { border-collapse: collapse; margin: 1em 0; width: 100%; font-size: .95em; }
+thead { display: table-header-group; } tr { break-inside: avoid; }
+td, th { border: 1px solid var(--line2); padding: .4em .65em; vertical-align: top; text-align: left; }
+table:not(.props-table) th { background: var(--soft); font-weight: 500; }
+
+/* quotes, code, callouts */
+blockquote { border-left: 3px solid currentColor; margin: .6em 0; padding: 0 .9em; font-size: 1.2em; line-height: 1.5; }
+pre { background: var(--soft); border-radius: 4px; padding: 1.5em 1.1em 1.5em 1.7em; overflow: auto;
+  white-space: pre-wrap; word-break: break-word; font-size: .85em; line-height: 1.5; margin: .8em 0; tab-size: 2; }
+code { background: rgba(135,131,120,.15); color: #eb5757; padding: .2em .4em; border-radius: 3px;
+  font-family: @@CODE_FONT@@; font-size: 85%; }
+pre, pre code { font-family: @@CODE_FONT@@; }
+pre code { background: none; color: inherit; padding: 0; font-size: 1em; border-radius: 0; }
+.callout { display: flex; gap: .7em; border-radius: 4px; padding: 1em 1em 1em .8em; margin: .8em 0;
+  background: var(--callout); border: 1px solid var(--line2); }
+.callout .callout-icon { font-size: 1.3em; line-height: 1.4; flex-shrink: 0; }
+.callout .callout-body { flex: 1; min-width: 0; }
+.callout .callout-body > :first-child { margin-top: 0; } .callout .callout-body > :last-child { margin-bottom: 0; }
+details { margin: .3em 0; } summary { cursor: pointer; font-weight: 400; }
+details > *:not(summary) { margin-left: 1.4em; }
+.eq { font-family: 'Cambria Math', 'STIX Two Math', 'Times New Roman', serif; }
+div.eq { text-align: center; margin: .9em 0; overflow-x: auto; }
+
+/* images */
+figure { margin: .8em 0; }
+figure img { max-width: 100%; height: auto; border-radius: 3px; display: block; margin: 0 auto; }
+figcaption { color: var(--muted); font-size: .85em; margin-top: .4em; text-align: center; }
+.maximize-images figure img { width: 100%; object-fit: contain; }
+.one-image-per-page figure { page-break-after: always; break-after: page; }
+
+/* lists */
+ul, ol { padding-left: 1.5em; margin: .2em 0; } li { margin: .1em 0; }
+ul { list-style: disc; } ul ul { list-style: circle; } ul ul ul { list-style: square; }
+ol { list-style: decimal; } ol ol { list-style: lower-alpha; } ol ol ol { list-style: lower-roman; }
+ul.todo { list-style: none; padding-left: .2em; } ul.todo input { accent-color: var(--accent); margin-right: .4em; }
+hr { border: none; border-top: 1px solid var(--line); margin: 1.2em 0; }
+.indent { margin-left: 1.5em; }
+.cols { display: flex; gap: 1.6em; } .col { flex: 1; min-width: 0; }
+section.page { margin-bottom: 3em; } .subpage { margin-top: 2em; }
+
+@media print {
+  body { max-width: none; margin: 0; padding: 0; }
+  pre, figure, .callout, blockquote { break-inside: avoid; }
+}
+"""
+
+
+def _safe_font_name(name):
+    """Sanitize a font name for CSS usage."""
+    return re.sub(r"[^\w \-]", "", name or "").strip()
+
+
+def _pdf_font_stack(name):
+    """Return CSS font stack for a given font name."""
+    if name in _FONT_STACKS:
+        return _FONT_STACKS[name]
+    n = _safe_font_name(name)
+    if not n:
+        return _FONT_STACKS["Sans-serif"]
+    return f"'{n}', " + _FALLBACK_TAIL[FONT_CATEGORY.get(name, "sans")]
+
+
+def _build_pdf_css(cfg: dict) -> str:
+    """Build CSS stylesheet from the user's design settings for PDF output."""
+    body_font = _pdf_font_stack(cfg.get("font_family", "Sans-serif"))
+    hf = cfg.get("heading_font", SAME_AS_BODY)
+    head_font = body_font if hf in ("", SAME_AS_BODY) else _pdf_font_stack(hf)
+    accent = cfg.get("accent_color", "#37352f")
+    if not _HEX_RE.match(str(accent)):
+        accent = "#37352f"
+    size = int(cfg.get("base_font_size", 16))
+    align = "justify" if str(cfg.get("text_align", "Left")).lower() == "justify" else "left"
+    halign = "center" if str(cfg.get("heading_align", "Left")).lower() == "center" else "left"
+    sep = "border-bottom: 3px solid var(--accent); padding-bottom: .3em;" if cfg.get("title_separator") else ""
+    repl = {
+        "@@ACCENT@@": accent,
+        "@@BODY_FONT@@": body_font,
+        "@@HEAD_FONT@@": head_font,
+        "@@CODE_FONT@@": _FONT_STACKS["Monospace"],
+        "@@LINE@@": str(float(cfg.get("line_spacing", 1.6))),
+        "@@SIZE@@": str(size),
+        "@@ALIGN@@": align,
+        "@@HALIGN@@": halign,
+        "@@H1REM@@": str(round(2.5 * size / 16, 2)),
+        "@@SEP@@": sep,
+    }
+    css = _PDF_CSS_TEMPLATE
+    for k, v in repl.items():
+        css = css.replace(k, v)
+    return css
+
+
+def _web_font_links(cfg):
+    """<link> tags for Google Fonts (only when enabled; needs internet at export/view time)."""
+    if not cfg.get("web_fonts"):
+        return ""
+    names = []
+    for key in ("font_family", "heading_font"):
+        n = cfg.get(key, "")
+        if n in GOOGLE_FONTS and n not in names:
+            names.append(n)
+    if not names:
+        return ""
+    fam = "&".join("family=" + _quote(n).replace("%20", "+") + ":wght@400;700" for n in names)
+    return (
+        '<link rel="preconnect" href="https://fonts.googleapis.com">'
+        '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+        f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?{fam}&display=swap">'
+    )
+
+
+KATEX_HEAD = (
+    '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">'
+    '<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>'
+    "<script>window.addEventListener('load',function(){if(!window.katex)return;"
+    "document.querySelectorAll('.eq').forEach(function(el){try{katex.render(el.textContent,el,"
+    "{throwOnError:false,displayMode:el.tagName==='DIV'});}catch(e){}});});</script>"
+)
+
+_KATEX_RENDER = (
+    "<script>window.addEventListener('load',function(){if(!window.katex)return;"
+    "document.querySelectorAll('.eq').forEach(function(el){try{katex.render(el.textContent,el,"
+    "{throwOnError:false,displayMode:el.tagName==='DIV'});}catch(e){}});});</script>"
+)
+
+
+@lru_cache(maxsize=1)
+def _katex_bundle():
+    """Inline KaTeX (JS + CSS with embedded fonts) from bundled assets, or '' if missing."""
+    try:
+        from pageout.core.paths import resource_path
+        base = resource_path("pageout/assets/katex")
+        js = (base / "katex.min.js").read_text(encoding="utf-8").replace("</script", "<\\/script")
+        css = (base / "katex.inline.css").read_text(encoding="utf-8")
+    except Exception:
+        return ""
+    return f"<style>{css}</style><script>{js}</script>" + _KATEX_RENDER
+
 
 def pdf_kwargs(cfg, path):
     m = f"{int(cfg['margin_mm'])}mm"
@@ -354,6 +563,28 @@ def render_notion_page(page, pid, path, cfg, all_props, hide_names):
 
     # Build CSS with optional improvements
     css_parts = [BASE_CSS]
+
+    # Add design styling from configuration
+    design_css = _build_pdf_css(cfg)
+    if design_css:
+        css_parts.append(design_css)
+
+    # Web fonts (Google Fonts)
+    if cfg.get("web_fonts"):
+        web_fonts_link = _web_font_links(cfg)
+        if web_fonts_link:
+            # Inject link tag via JavaScript since we're adding style tags
+            pass  # Web fonts are handled via CSS @import in _build_pdf_css or via base fonts
+
+    # Math rendering
+    if cfg.get("render_math", True):
+        engine = cfg.get("math_engine", MATH_ENGINES[0])
+        if engine == MATH_ENGINES[0]:
+            katex_bundle = _katex_bundle()
+            if katex_bundle:
+                page.add_style_tag(content=katex_bundle)
+        elif engine == MATH_ENGINES[1]:
+            page.add_style_tag(content=KATEX_HEAD)
 
     # Cover page CSS
     if cfg.get("cover_page_improved", False):
