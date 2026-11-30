@@ -78,7 +78,7 @@ DATE_PRESETS = [
 PAGENUM_POS = ["Bottom Center", "Bottom Right", "Top Right"]
 
 
-PAGENUM_FMT = ["Page X of Y", "X"]
+PAGENUM_FMT = ["1", "Page 1", "1 / N", "Page 1 of N"]
 
 
 CAPTION_FMTS = ["{name}", "{name}.{ext}", "Figure {n}: {name}", "{original}", "{caption}"]

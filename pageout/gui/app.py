@@ -120,7 +120,7 @@ class App:
         self.root.title(f"{APP_NAME}  —  {APP_STAGE} {APP_VERSION}")
         sh = self.root.winfo_screenheight()
         self.root.geometry(f"860x{min(1000, sh - 80)}")
-        self.root.minsize(700, 560)
+        self.root.minsize(780, 620)
         self.root.resizable(True, True)
 
         # Enable HiDPI support
@@ -363,7 +363,7 @@ class App:
             sel = self.pages_list.selected_indices()
             if not sel:
                 messagebox.showerror(
-                    "No pages ticked", "Tick at least one page in tab 2, or clear the list by loading pages again."
+                    "No pages ticked", "Tick at least one page in the Pages tab, or clear the list by loading pages again."
                 )
                 return
             selected = [self.loaded_pages[i] for i in sel]
@@ -652,8 +652,8 @@ class App:
     def update_summary(self, *_):
         try:
             fm = [FORMAT_LABELS[k] for k in FORMATS if self.V["fmt_" + k].get()]
-            out = self.V["save_dir"].get().strip() or "(choose an output folder in tab 8)"
-            self.summary.set("Will export: " + (", ".join(fm) if fm else "nothing selected (tab 3)") + "   →   " + out)
+            out = self.V["save_dir"].get().strip() or "(choose an output folder in the Output tab)"
+            self.summary.set("Will export: " + (", ".join(fm) if fm else "nothing selected (Formats tab)") + "   →   " + out)
         except Exception:
             pass
 

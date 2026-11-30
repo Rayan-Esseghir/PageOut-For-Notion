@@ -136,7 +136,7 @@ EN = {
     "one_per_page": "One image per page",
     "show_names": "Show image file names under images",
     "caption_format": "Caption format",
-    "save_images": 'Saving image files (tick "Images" in tab 3)',
+    "save_images": 'Saving image files (tick "Images" in Formats tab)',
     "file_name_format": "File name format",
     "image_examples": "Examples",
     "img_subfolder": "Put each page's images in its own folder",
@@ -196,7 +196,7 @@ EN = {
     "diag_message": "Diagnosis",
     "pdf_files": "PDF files",
     "no_pages_selected": "No pages ticked",
-    "no_pages_msg": "Tick at least one page in tab 2, or clear the list by loading pages again.",
+    "no_pages_msg": "Tick at least one page in the Pages tab, or clear the list by loading pages again.",
     "could_not_load_props": "Could not load properties",
     "could_not_load_pages": "Could not load pages",
     "preview_failed": "Preview failed",
@@ -211,7 +211,7 @@ EN = {
     "keyring_saving": "Keyring found: yes — secrets are stored in the OS credential store.",
     "no_keyring": "No OS keyring found (pip install keyring). Without it the token is not remembered unless you tick the box above.",
     # Status
-    "nothing_selected": "(choose an output folder in tab 8)",
+    "nothing_selected": "(choose an output folder in the Output tab)",
     "will_export": "Will export:",
     # Font picker
     "font_search": "Search:",
