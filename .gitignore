@@ -13,3 +13,14 @@ build/
 
 # export output / sync cache
 .pageout_cache.json
+dist/
+build/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+__pycache__/
+*.pyc
+tests/tmp_*/
+tree.txt
+.claude/settings.local.json
+.claude-phases/
