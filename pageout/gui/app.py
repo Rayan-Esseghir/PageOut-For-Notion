@@ -895,13 +895,6 @@ class App:
                 row=n // 4, column=n % 4, sticky="w", padx=(0, 22), pady=3
             )
         self.field(g, _("formats"), ff)
-        g = self.group(parent, _("pdf_engine"))
-        self.field(
-            g,
-            _("engine"),
-            self.combo(g, "engine", ENGINES),
-            _("engine_hint"),
-        )
         g = self.group(parent, _("sub_pages"))
         self.field(
             g,

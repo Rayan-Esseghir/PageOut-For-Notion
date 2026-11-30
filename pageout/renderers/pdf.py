@@ -1,4 +1,4 @@
-"""PDF engines (Playwright): API-HTML printing, Browser engine, blank-page removal."""
+"""In-process PDF renderer (PyMuPDF): HTML printing and blank-page removal."""
 
 import html as _html
 import os
@@ -6,9 +6,6 @@ import re
 from functools import lru_cache
 from urllib.parse import quote as _quote
 
-from playwright.sync_api import sync_playwright
-
-from pageout.core import paths as _paths  # noqa: F401  (side effect: portable Chromium folder)
 from pageout.core.config import (
     DEFAULTS,
     FONT_CATEGORY,
@@ -17,10 +14,8 @@ from pageout.core.config import (
     MATH_ENGINES,
     PAGENUM_FMT,
     PAGENUM_POS,
-    PROFILE_DIR,
     SAME_AS_BODY,
 )
-from pageout.core.errors import LoginRequired
 
 esc = _html.escape
 

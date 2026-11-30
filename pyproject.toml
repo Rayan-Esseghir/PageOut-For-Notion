@@ -8,6 +8,7 @@ license = { text = "MIT" }
 dependencies = [
     "notion-client>=2.2",
     "pypdf>=4.0",
+    "pymupdf>=1.24",
     "python-docx>=1.0",
 ]
 
@@ -15,8 +16,7 @@ dependencies = [
 secure = ["keyring>=24"]          # store tokens in the OS keyring
 yaml = ["pyyaml>=6"]              # pageout.yaml settings files
 gui = ["pillow>=10.0"]            # custom icons, GUI
-pdf = ["playwright>=1.40"]        # Browser PDF engine (optional)
-dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10", "keyring>=24", "pyyaml>=6", "pillow>=10.0", "playwright>=1.40"]
+dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10", "keyring>=24", "pyyaml>=6", "pillow>=10.0"]
 
 [project.scripts]
 pageout = "pageout.__main__:main"
