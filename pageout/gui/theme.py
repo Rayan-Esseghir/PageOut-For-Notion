@@ -54,20 +54,6 @@ LIGHT_THEMES = {
     },
 }
 
-DARK_THEMES = {
-    "Dark": {
-        "bg": "#1f2937",
-        "fg": "#f3f4f6",
-        "accent": "#60a5fa",
-        "header": "#f59e0b",
-        "tab": "#374151",
-        "tab_active": "#1f2937",
-        "hint": "#9ca3af",
-        "button": "#374151",
-    },
-}
-
-
 class ThemeManager:
     """Manages GUI themes and styling."""
 
@@ -181,20 +167,8 @@ class ThemeManager:
         # Update root background
         self.root.configure(background=bg)
 
-    def is_dark(self) -> bool:
-        """Check if current theme is dark."""
-        if self.current_theme == "system":
-            return self._is_system_dark()
-        return self.current_theme == "dark"
-
-    def supports_system_theme(self) -> bool:
-        """Check if we can detect system theme preference."""
-        return sys.platform == "win32"
-
     def get_accent_color(self) -> str:
         """Get the current accent color for the active theme."""
-        if self.is_dark():
-            return DARK_THEMES["Dark"].get("accent", "#60a5fa")
         return "#37352f"  # Default accent
 
     def set_ui_scale(self, scale: float):
