@@ -1144,13 +1144,10 @@ class App:
             "Or type any pattern, e.g. %d.%m.%Y",
         )
         g = self.group(parent, _("database_sources"))
-        self.field(
-            g,
-            _("saved_sources"),
-            ttk.Button(g, text=_("manage_sources"), command=self.presenter.manage_sources),
-            "Add, edit, or delete saved database sources with their export settings.",
-        )
-        ttk.Button(g, text=_("add_source"), command=self.presenter.show_add_source_dialog).pack(side="left", padx=4)
+        sr = ttk.Frame(g)
+        ttk.Button(sr, text=_("manage_sources"), command=self.presenter.manage_sources).pack(side="left", padx=(0, 4))
+        ttk.Button(sr, text=_("add_source"), command=self.presenter.show_add_source_dialog).pack(side="left", padx=4)
+        self.field(g, _("saved_sources"), sr, "Add, edit, or delete saved database sources with their export settings.")
 
     def run(self):
         self.root.mainloop()
