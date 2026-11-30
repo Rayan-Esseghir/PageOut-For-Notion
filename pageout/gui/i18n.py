@@ -214,7 +214,6 @@ EN = {
     "nothing_selected": "(choose an output folder in tab 8)",
     "will_export": "Will export:",
     # Font picker
-    "arabic_text": "The quick brown fox 0123456789  —  مرحبا بالعالم",
     "font_search": "Search:",
     "recommended": "Recommended (grey = not installed; Google Fonts need the option in Design tab)",
     "installed_ons_pc": "Installed on this PC",
@@ -345,7 +344,6 @@ EN = {
     "font_favorites": "Favorites",
     "font_recent": "Recently Used",
     "font_preview": "Preview:",
-    "font_preview_text_arabic": "مرحبا بالعالم",
     "font_size_label": "Font size",
     "add_to_favorites": "Add to favorites",
     "remove_from_favorites": "Remove from favorites",
@@ -495,18 +493,12 @@ def get_string(key: str, lang: Optional[str] = None) -> str:
     return table.get(key, EN.get(key, key))
 
 
-def is_rtl() -> bool:
-    """Check if current language requires RTL layout."""
-    return _current_lang in ("ar", "he", "fa", "ur")
-
-
 def _(key: str) -> str:
     """Translation alias - shorthand for get_string(key)."""
     return get_string(key)
 
 
-# === Phase 18: Internationalization ===
-# Arabic (AR) translations with RTL support
+LANGUAGES = ("en",)
 AR = {
     # Main window
     "title_prefix": "PageOut",

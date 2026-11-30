@@ -131,8 +131,6 @@ body {
   -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; font-kerning: normal;
   overflow-wrap: break-word;
 }
-/* Arabic / Hebrew paragraphs flow right-to-left automatically */
-p, li, h1, h2, h3, blockquote, summary, td, th, figcaption, .callout-body { unicode-bidi: plaintext; }
 p { margin: .28em 0; orphans: 3; widows: 3; }
 
 /* title + icon */

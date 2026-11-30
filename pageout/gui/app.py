@@ -946,7 +946,7 @@ class App:
             _("body_font"),
             "font_family",
             False,
-            'Press "Choose font..." to see every font in its own style. Arabic: Cairo, Tajawal, Amiri...',
+            'Press "Choose font..." to see every font in its own style.',
         )
         self.font_field(g, _("heading_font"), "heading_font", True)
         self.tick(

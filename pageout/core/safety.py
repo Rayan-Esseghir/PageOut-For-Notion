@@ -279,12 +279,6 @@ def set_accessible_name(widget, name: str) -> None:
         pass
 
 
-def is_rtl_language(lang: str) -> bool:
-    """Check if language requires RTL layout."""
-    # For direct checks, use inline logic
-    return lang in ("ar", "he", "fa", "ur")
-
-
 # ---------------------------------------------------------------------------
 # High-contrast theme
 # ---------------------------------------------------------------------------

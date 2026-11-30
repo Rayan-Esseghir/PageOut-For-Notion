@@ -267,16 +267,6 @@ def test_recover_session_prompt():
 # ---------------------------------------------------------------------------
 
 
-def test_rtl_language_detection():
-    """RTL language detection should work correctly."""
-    from pageout.core.safety import is_rtl_language
-
-    assert is_rtl_language("ar") is True
-    assert is_rtl_language("he") is True
-    assert is_rtl_language("en") is False
-    assert is_rtl_language("es") is False
-
-
 def test_high_contrast_colors():
     """High contrast colors should match expected values."""
     expected = HIGH_CONTRAST_COLORS
@@ -348,38 +338,6 @@ def test_confirmation_dialogs():
         check = check_large_export(200, cfg)
         assert check.requires_confirmation is True
         assert "200 page(s)" in check.message
-
-
-def test_arabic_ui_strings():
-    """Test that Arabic UI strings exist in translation."""
-    from pageout.gui.i18n import AR, EN
-
-    # Check that basic strings exist
-    assert "title_prefix" in EN
-    assert "title_prefix" in AR
-    assert EN["title_prefix"] == "PageOut"
-    assert AR["title_prefix"] == "PageOut"  # Same in both for now
-
-
-def test_i18n_rtl_language_switching():
-    """Test i18n language switching and RTL detection."""
-    from pageout.gui.i18n import get_current_language, get_string, is_rtl, set_language
-
-    # Default language
-    set_language("en")
-    assert get_current_language() == "en"
-    assert is_rtl() is False
-
-    # Arabic language
-    set_language("ar")
-    assert get_current_language() == "ar"
-    assert is_rtl() is True
-
-    # String lookup should work in both languages
-    eng_title = get_string("title_prefix", "en")
-    ar_title = get_string("title_prefix", "ar")
-    assert eng_title == "PageOut"
-    assert ar_title == "PageOut"
 
 
 def test_ui_scale():
