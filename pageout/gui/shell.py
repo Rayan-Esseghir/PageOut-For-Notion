@@ -41,12 +41,7 @@ class ShellUI:
         self._mode_toggle_var = tk.StringVar(value=DEFAULTS.get("ui_mode", "advanced"))
 
         # Initialize theme from config
-        saved_theme = self.app.V.get("theme", tk.StringVar(value="light")).get()
-        self.theme_manager.apply_theme(saved_theme)
-
-        # Initialize UI scale from config
-        saved_scale = self.app.V.get("ui_scale", tk.DoubleVar(value=1.0)).get()
-        self.theme_manager.set_ui_scale(saved_scale)
+        self.theme_manager.apply_theme("light")
 
     def build_shell(self):
         """Build the complete shell UI."""
@@ -199,14 +194,6 @@ class ShellUI:
         )
         self.theme_selector.pack(fill="x", pady=2)
 
-        # UI Scale selector
-        self.scale_selector = UIScaleSelector(
-            footer,
-            variable=self.app.V.get("ui_scale", tk.DoubleVar(value=1.0)),
-            command=self._on_scale_change,
-        )
-        self.scale_selector.pack(fill="x", pady=2)
-
     def _build_content_area(self):
         """Build the main content area (replaces ttk.Notebook)."""
         self.content_frame = ttk.Frame(self.main_container)
@@ -301,18 +288,11 @@ class ShellUI:
         # Update dark/light specific UI
         self._update_theme_ui()
 
-    def _on_scale_change(self, scale):
-        """Handle UI scale change."""
-        self.theme_manager.set_ui_scale(scale)
-        if "ui_scale" in self.app.V:
-            self.app.V["ui_scale"].set(scale)
-
     def _update_theme_ui(self):
         """Update UI elements that depend on theme."""
         # Update log box background
         if hasattr(self.app, "log_box"):
-            if self.theme_manager.is_dark():
-                self.app.log_box.config(bg="#2d2d2d", fg="#f3f4f6", insertbackground="#f3f4f6")
+            self.app.log_box.config(bg="#ffffff", fg="#111827", insertbackground="#111827")
             else:
                 self.app.log_box.config(bg="#f7f7f7", fg="#000000", insertbackground="#000000")
 
