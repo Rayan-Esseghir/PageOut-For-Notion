@@ -1124,23 +1124,6 @@ class Presenter:
         text_area.insert("1.0", "\n".join(lines))
         text_area.config(state="disabled")
 
-    def do_login(self):
-        """Handle login button click."""
-        self.app.login_btn.config(state="disabled")
-
-        def worker():
-            try:
-                from pageout.renderers.pdf import login_to_notion
-
-                login_to_notion(self.app.log)
-            except Exception as e:
-                self.app.log("Login window error: " + str(e))
-            self.app.q.put(("loginend",))
-
-        import threading
-
-        threading.Thread(target=worker, daemon=True).start()
-
     def load_properties(self):
         """Load Notion page properties."""
         c = self.app.collect()
@@ -1800,61 +1783,6 @@ class Presenter:
         notebook.add(app_tab, text=_("preferences_appearance"))
         self._tabs["appearance"] = app_tab
 
-        # Section: Theme
-        theme_frame = ttk.LabelFrame(app_tab, text=" " + _("preferences_theme") + " ", padding=10)
-        theme_frame.pack(fill="x", padx=10, pady=5)
-        theme_frame._section_key = "theme"
-        theme_frame._section_label = _("preferences_theme")
-
-        self._section_modified["theme"] = False
-
-        # Theme dropdown with live preview
-        theme_label = ttk.Label(theme_frame, text=_("theme_label"), anchor="w")
-        theme_label.grid(row=0, column=0, sticky="w", pady=2)
-        ToolTip(theme_label, _("theme_help"))
-
-        theme_names = [(_("theme_light"), "light"), (_("theme_dark"), "dark"), (_("theme_system"), "system")]
-        theme_var = tk.StringVar(value=self.app.theme.current_theme)
-        theme_combo = ttk.Combobox(
-            theme_frame, textvariable=theme_var, values=[t[0] for t in theme_names], state="readonly", width=15
-        )
-        theme_combo.grid(row=0, column=1, sticky="w", pady=2, padx=(10, 0))
-        theme_combo.bind("<<ComboboxSelected>>", lambda e: self._apply_theme_selected(theme_var.get()))
-
-        # Theme preview swatch
-        preview_frame = ttk.Frame(theme_frame)
-        preview_frame.grid(row=0, column=2, sticky="w", padx=10)
-        ttk.Label(preview_frame, text="○", font=("", 16), foreground="#6b7280").pack()
-        self.theme_preview = ttk.Label(preview_frame, text="", width=10, relief="solid", borderwidth=1)
-        self.theme_preview.pack(pady=2)
-
-        # Section: UI Scale
-        scale_frame = ttk.LabelFrame(app_tab, text=" " + _("preferences_ui_scale") + " ", padding=10)
-        scale_frame.pack(fill="x", padx=10, pady=5)
-        scale_frame._section_key = "ui_scale"
-        scale_frame._section_label = _("preferences_ui_scale")
-
-        self._section_modified["ui_scale"] = False
-
-        scale_label = ttk.Label(scale_frame, text=_("ui_scale"), anchor="w")
-        scale_label.grid(row=0, column=0, sticky="w", pady=2)
-        ToolTip(scale_label, _("ui_scale_help"))
-
-        scale_var = tk.DoubleVar(value=self.app.theme.ui_scale)
-        scale = ttk.Scale(scale_frame, from_=0.8, to=2.0, variable=scale_var, orient="horizontal", length=150)
-        scale.grid(row=0, column=1, sticky="w", pady=2, padx=(10, 0))
-        self.scale_value = ttk.Label(scale_frame, text=f"{scale_var.get():.1f}x", foreground="#6b7280")
-        self.scale_value.grid(row=0, column=2, sticky="w", padx=(5, 0))
-
-        def update_scale_display(*_):
-            val = scale_var.get()
-            self.scale_value.config(text=f"{val:.1f}x")
-            self.app.theme.set_ui_scale(val)
-            self._section_modified["ui_scale"] = True
-            self._update_modified_indicator()
-
-        scale_var.trace_add("write", update_scale_display)
-
         # Section: Accent Color
         color_frame = ttk.LabelFrame(app_tab, text=" " + _("preferences_accent") + " ", padding=10)
         color_frame.pack(fill="x", padx=10, pady=5)
@@ -2072,8 +2000,6 @@ class Presenter:
     def _register_settings_for_search(self):
         """Register all settings for search functionality with proper widget references."""
         self._all_settings = [
-            {"name": _("theme_label"), "tab": "appearance", "tooltip": _("theme_help"), "widget_key": "theme"},
-            {"name": _("ui_scale"), "tab": "appearance", "tooltip": _("ui_scale_help"), "widget_key": "ui_scale"},
             {
                 "name": _("accent_color"),
                 "tab": "appearance",
@@ -2105,18 +2031,6 @@ class Presenter:
                 "widget_key": "prefs_tooltip_delay",
             },
         ]
-
-    def _apply_theme_selected(self, theme_display_name):
-        """Apply theme when selected from dropdown."""
-        # Map display names to actual theme values
-        theme_map = {
-            _("theme_light"): "light",
-            _("theme_dark"): "dark",
-            _("theme_system"): "system",
-        }
-        theme_value = theme_map.get(theme_display_name, "light")
-        self.app.theme.apply_theme(theme_value)
-        self._mark_modified("theme")
 
     def _reset_all_preferences(self):
         """Reset all preferences to defaults."""

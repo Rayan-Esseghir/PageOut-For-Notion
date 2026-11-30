@@ -4,7 +4,6 @@ Provides:
 - Confirmations for overwrite, large exports, cloud-synced folders, long paths
 - Crash/session recovery
 - High-contrast theme, keyboard-only operation, accessible widget names
-- Complete English + Arabic RTL UI
 """
 
 import json
@@ -49,9 +48,7 @@ def check_overwrite(output_dir: str, cfg: dict) -> SafetyCheck:
 
 def estimate_export_time(page_count: int, cfg: dict) -> int:
     """Estimate export time in minutes based on page count and settings."""
-    base_per_page = 2.0  # seconds
-    if cfg.get("engine", "").startswith("Browser"):
-        base_per_page = 8.0
+    base_per_page = 2.0  # seconds (API engine is faster)
     if cfg.get("fmt_pdf"):
         base_per_page += 3.0
     if cfg.get("fmt_images"):

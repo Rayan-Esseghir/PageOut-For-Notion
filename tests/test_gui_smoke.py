@@ -46,11 +46,7 @@ def test_gui_smoke_all_pages():
 
         app.V = {}
         for key, default in DEFAULTS.items():
-            if key == "theme":
-                app.V[key] = tk.StringVar(value="light")
-            elif key == "ui_scale":
-                app.V[key] = tk.DoubleVar(value=1.0)
-            elif key == "accent_color":
+            if key == "accent_color":
                 app.V[key] = tk.StringVar(value="#37352f")
             elif isinstance(default, bool):
                 app.V[key] = tk.BooleanVar(value=bool(default))
@@ -60,6 +56,7 @@ def test_gui_smoke_all_pages():
                 app.V[key] = tk.DoubleVar(value=float(default))
             elif isinstance(default, list):
                 import json as _json
+
                 app.V[key] = tk.StringVar(value=_json.dumps(default))
             else:
                 app.V[key] = tk.StringVar(value=str(default) if default else "")
@@ -68,7 +65,6 @@ def test_gui_smoke_all_pages():
         app.loaded_pages = []
         app.loaded_source = ""
         app.loaded_props = []
-        app.login_btn = None
         app.source_combo = None
         app.sort_combo = None
         app.filter_combo = None
@@ -84,11 +80,13 @@ def test_gui_smoke_all_pages():
 
         # Initialize checklists
         from pageout.gui.app import CheckList
+
         app.pages_list = CheckList(root, height=150)
         app.props_list = CheckList(root, height=150)
 
         # Create mock presenter
         from pageout.gui.presenter import Presenter
+
         app.presenter = Presenter.__new__(Presenter)
         app.presenter.root = root
         app.presenter.app = app
@@ -105,12 +103,14 @@ def test_gui_smoke_all_pages():
         app.notebook = notebook
 
         # Mock theme
-        app.theme = type('Theme', (), {
-            'current_theme': 'light',
-            'ui_scale': 1.0,
-            'apply_theme': lambda self, name: None,
-            'set_ui_scale': lambda self, val: None
-        })()
+        app.theme = type(
+            "Theme",
+            (),
+            {
+                "current_theme": "light",
+                "apply_theme": lambda self, name: None,
+            },
+        )()
         app.update_swatch = lambda: None
         app.choose_folder = lambda: None
         app.choose_icon_file = lambda: None
@@ -118,7 +118,6 @@ def test_gui_smoke_all_pages():
         app.load_props = lambda: None
         app.select_pages = lambda all_: None
         app.load_pages = lambda: None
-        app.do_login = lambda: None
 
         # Create tabs for each page - add them to notebook directly
         tab_names = [
@@ -178,11 +177,7 @@ def test_gui_databases_tab_no_geometry_mix():
         # Initialize V dict
         app.V = {}
         for key, default in DEFAULTS.items():
-            if key == "theme":
-                app.V[key] = tk.StringVar(value="light")
-            elif key == "ui_scale":
-                app.V[key] = tk.DoubleVar(value=1.0)
-            elif key == "accent_color":
+            if key == "accent_color":
                 app.V[key] = tk.StringVar(value="#37352f")
             elif isinstance(default, bool):
                 app.V[key] = tk.BooleanVar(value=bool(default))
@@ -192,6 +187,7 @@ def test_gui_databases_tab_no_geometry_mix():
                 app.V[key] = tk.DoubleVar(value=float(default))
             elif isinstance(default, list):
                 import json as _json
+
                 app.V[key] = tk.StringVar(value=_json.dumps(default))
             else:
                 app.V[key] = tk.StringVar(value=str(default) if default else "")
@@ -200,7 +196,6 @@ def test_gui_databases_tab_no_geometry_mix():
         app.loaded_pages = []
         app.loaded_source = ""
         app.loaded_props = []
-        app.login_btn = None
         app.source_combo = None
         app.sort_combo = None
         app.filter_combo = None
@@ -213,6 +208,7 @@ def test_gui_databases_tab_no_geometry_mix():
         app.log = lambda msg: None
 
         from pageout.gui.app import CheckList
+
         app.pages_list = CheckList(root, height=150)
         app.props_list = CheckList(root, height=150)
 
@@ -220,7 +216,9 @@ def test_gui_databases_tab_no_geometry_mix():
         app.font_field = lambda g, label, key, allow_same=False, hint=None: None
         app.tick = lambda g, key, text, hint=None: ttk.Checkbutton(g, text=text, variable=tk.BooleanVar())
         app.note = lambda g, text, var=None: ttk.Label(g, text=text, style="Hint.TLabel")
-        app.combo = lambda parent, key, values, width=15, state="readonly": ttk.Combobox(parent, values=values, width=width, state=state)
+        app.combo = lambda parent, key, values, width=15, state="readonly": ttk.Combobox(
+            parent, values=values, width=width, state=state
+        )
         app.spin = lambda parent, key, lo, hi, inc=1, w=8: ttk.Spinbox(parent, from_=lo, to=hi)
         app.choose_folder = lambda: None
         app.choose_icon_file = lambda: None
@@ -228,13 +226,13 @@ def test_gui_databases_tab_no_geometry_mix():
         app.load_props = lambda: None
         app.select_pages = lambda all_: None
         app.load_pages = lambda: None
-        app.do_login = lambda: None
         app._on_font_selected = lambda key, name: None
         app._font_favorites = []
         app._font_recent = []
 
         # Mock presenter
         from pageout.gui.presenter import Presenter
+
         app.presenter = Presenter.__new__(Presenter)
         app.presenter.root = root
         app.presenter.app = app
@@ -280,11 +278,7 @@ def test_gui_geometry_manager_audit():
         # Initialize V dict
         app.V = {}
         for key, default in DEFAULTS.items():
-            if key == "theme":
-                app.V[key] = tk.StringVar(value="light")
-            elif key == "ui_scale":
-                app.V[key] = tk.DoubleVar(value=1.0)
-            elif key == "accent_color":
+            if key == "accent_color":
                 app.V[key] = tk.StringVar(value="#37352f")
             elif isinstance(default, bool):
                 app.V[key] = tk.BooleanVar(value=bool(default))
@@ -294,6 +288,7 @@ def test_gui_geometry_manager_audit():
                 app.V[key] = tk.DoubleVar(value=float(default))
             elif isinstance(default, list):
                 import json as _json
+
                 app.V[key] = tk.StringVar(value=_json.dumps(default))
             else:
                 app.V[key] = tk.StringVar(value=str(default) if default else "")
@@ -302,7 +297,6 @@ def test_gui_geometry_manager_audit():
         app.loaded_pages = []
         app.loaded_source = ""
         app.loaded_props = []
-        app.login_btn = None
         app.source_combo = None
         app.sort_combo = None
         app.filter_combo = None
@@ -315,6 +309,7 @@ def test_gui_geometry_manager_audit():
         app.log = lambda msg: None
 
         from pageout.gui.app import CheckList
+
         app.pages_list = CheckList(root, height=150)
         app.props_list = CheckList(root, height=150)
 
@@ -322,7 +317,9 @@ def test_gui_geometry_manager_audit():
         app.font_field = lambda g, label, key, allow_same=False, hint=None: None
         app.tick = lambda g, key, text, hint=None: ttk.Checkbutton(g, text=text, variable=tk.BooleanVar())
         app.note = lambda g, text, var=None: ttk.Label(g, text=text, style="Hint.TLabel")
-        app.combo = lambda parent, key, values, width=15, state="readonly": ttk.Combobox(parent, values=values, width=width, state=state)
+        app.combo = lambda parent, key, values, width=15, state="readonly": ttk.Combobox(
+            parent, values=values, width=width, state=state
+        )
         app.spin = lambda parent, key, lo, hi, inc=1, w=8: ttk.Spinbox(parent, from_=lo, to=hi)
         app.choose_folder = lambda: None
         app.choose_icon_file = lambda: None
@@ -330,13 +327,13 @@ def test_gui_geometry_manager_audit():
         app.load_props = lambda: None
         app.select_pages = lambda all_: None
         app.load_pages = lambda: None
-        app.do_login = lambda: None
         app._on_font_selected = lambda key, name: None
         app._font_favorites = []
         app._font_recent = []
 
         # Mock presenter
         from pageout.gui.presenter import Presenter
+
         app.presenter = Presenter.__new__(Presenter)
         app.presenter.root = root
         app.presenter.app = app
@@ -401,8 +398,7 @@ def test_gui_geometry_manager_audit():
                     # If both exist, we have a problem
                     if grid_children and pack_children:
                         pytest.fail(
-                            f"Mixed geometry managers in {path}: "
-                            f"grid={len(grid_children)}, pack={len(pack_children)}"
+                            f"Mixed geometry managers in {path}: grid={len(grid_children)}, pack={len(pack_children)}"
                         )
 
                     # Recurse

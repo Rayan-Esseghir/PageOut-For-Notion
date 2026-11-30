@@ -51,7 +51,6 @@ _FALLBACK_TAIL = {
     "sans": "'Segoe UI', Helvetica, Arial, sans-serif",
     "serif": "Georgia, 'Times New Roman', serif",
     "mono": "Consolas, 'Courier New', monospace",
-    "arabic": "'Segoe UI', Tahoma, Arial, sans-serif",
 }
 
 

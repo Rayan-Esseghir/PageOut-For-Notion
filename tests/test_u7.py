@@ -5,7 +5,6 @@ Tests for:
 - Crash/session recovery
 - High-contrast theme
 - Keyboard-only operation
-- Arabic RTL UI
 """
 
 import os
@@ -338,15 +337,6 @@ def test_confirmation_dialogs():
         check = check_large_export(200, cfg)
         assert check.requires_confirmation is True
         assert "200 page(s)" in check.message
-
-
-def test_ui_scale():
-    """Test UI scale setting exists."""
-    from pageout.core.config import DEFAULTS
-
-    assert "ui_scale" in DEFAULTS
-    assert isinstance(DEFAULTS["ui_scale"], float)
-    assert DEFAULTS["ui_scale"] == 1.0
 
 
 def test_prefs_confirm_exit():

@@ -137,11 +137,6 @@ def test_pdf_kwargs_booklet_mode_portrait(cfg_base, tmp_path):
 # ---------------------------------------------------------------------- Test cover page improvements
 def test_improved_cover_page_css_includes_gradient():
     """Improved cover page CSS should include gradient background."""
-    # Check that cover page CSS is added when enabled
-    css_parts = []
-    if True:  # cover_page_improved = True
-        css_parts.append(pdf.render_notion_page.__code__.co_firstlineno)
-
     # The cover page CSS should include specific styles
     cover_css = """
 .notion-cover-page {

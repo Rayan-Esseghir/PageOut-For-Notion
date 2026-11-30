@@ -26,16 +26,6 @@ except ImportError:
 
     _stub("notion_client", Client=_Client)
 
-try:
-    import playwright.sync_api  # noqa: F401
-except ImportError:
-
-    def _no_pw():
-        raise RuntimeError("Playwright is stubbed in tests (PDF is not covered by Phase 0)")
-
-    _stub("playwright")
-    _stub("playwright.sync_api", sync_playwright=_no_pw)
-
 import base64
 
 import pytest

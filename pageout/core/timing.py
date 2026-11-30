@@ -27,7 +27,7 @@ class TimingReport:
     Categories:
     - notion_api: Notion API calls (including rate limiter wait time / Retry-After)
     - images: image downloads (count, bytes)
-    - pdf: Chromium printing (per format)
+    - pdf: PDF export via PyMuPDF (per format)
     - merge: PDF merging
     - other: everything else (tree building, rendering, etc.)
     """

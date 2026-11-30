@@ -21,9 +21,6 @@ CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".notion_pdf_exporter")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 
 
-PROFILE_DIR = os.path.join(CONFIG_DIR, "browser_profile")  # saved Notion login
-
-
 LINK_MODES = ["Keep all links", "Remove all links", "Remove only Notion-internal links"]
 
 
@@ -39,7 +36,7 @@ SORT_BUILTIN = ["Date", "Title", "Created", "Last edited", "Database order"]
 SOURCE_TYPES = ["Auto-detect", "Database", "Single page"]
 
 
-ENGINES = ["API (fast, no login needed)", "Browser (exact Notion look)"]
+ENGINES = []
 
 
 SUB_MODES = ["Skip", "Inline in parent", "Separate files"]
@@ -98,7 +95,7 @@ DB_EXPORT_MODES = ["None", "Index page", "Table of properties", "CSV file", "Gro
 SYNC_TARGETS = ["None", "Local folder", "Google Drive", "Dropbox", "S3", "Git repo"]
 
 
-# (name, category, is_google_font)   category: sans | serif | mono | arabic
+# (name, category, is_google_font)   category: sans | serif | mono
 FONT_CATALOG = [
     ("Segoe UI", "sans", False),
     ("Arial", "sans", False),
@@ -136,14 +133,6 @@ FONT_CATALOG = [
     ("JetBrains Mono", "mono", True),
     ("Source Code Pro", "mono", True),
     ("IBM Plex Mono", "mono", True),
-    ("Cairo", "arabic", True),
-    ("Tajawal", "arabic", True),
-    ("Amiri", "arabic", True),
-    ("Noto Naskh Arabic", "arabic", True),
-    ("Noto Sans Arabic", "arabic", True),
-    ("IBM Plex Sans Arabic", "arabic", True),
-    ("Almarai", "arabic", True),
-    ("Scheherazade New", "arabic", True),
 ]
 
 
@@ -222,17 +211,6 @@ STYLE_PRESETS = {
         title_separator=False,
         accent_color="#374151",
         web_fonts=False,
-    ),
-    "Arabic (Cairo)": dict(
-        font_family="Cairo",
-        heading_font=SAME_AS_BODY,
-        base_font_size=16,
-        line_spacing=1.85,
-        text_align="Left",
-        heading_align="Left",
-        title_separator=True,
-        accent_color="#0f766e",
-        web_fonts=True,
     ),
 }
 
@@ -315,7 +293,6 @@ DEFAULTS = {
     "fmt_epub": False,
     "fmt_rst": False,
     "fmt_adoc": False,
-    "engine": ENGINES[0],
     "sub_mode": SUB_MODES[0],
     "sub_depth": 3,
     "sub_dbs": False,
@@ -332,7 +309,6 @@ DEFAULTS = {
     "caption_format": "{name}",
     # content
     "expand_toggles": True,
-    "light_theme": True,
     "clean_layout": True,
     "links": LINK_MODES[0],
     "custom_css": "",
@@ -387,6 +363,8 @@ DEFAULTS = {
     "workers": 4,
     "optimize_images": True,
     "image_max_px": 1600,
+    # PDF engine (simplified to API-only)
+    "engine": "api",
     # v1.0: sync, links, math, formats
     "incremental": True,
     "force": False,
@@ -400,9 +378,7 @@ DEFAULTS = {
     # profiling (P1)
     "profile_timing": False,
     # U2: Look & Navigation
-    "theme": "light",  # light, dark, system
     "ui_mode": "advanced",  # simple, advanced
-    "ui_scale": 1.0,
     "window_geometry": "",  # saved window geometry
     "window_state": "normal",  # normal, zoomed
     "last_page": "1  Source",  # last active tab
@@ -414,8 +390,6 @@ DEFAULTS = {
     "prefs_large_export_threshold_mb": 500,
     "prefs_large_export_estimate_minutes": 0,
     "prefs_enable_long_paths": True,
-    "prefs_high_contrast": False,
-    "prefs_ui_rtl": False,
     "prefs_auto_save_interval": 300,
     # Phase 8: Font preferences
     "font_favorites": '["Inter", "Roboto", "Segoe UI", "Arial", "Source Sans 3"]',

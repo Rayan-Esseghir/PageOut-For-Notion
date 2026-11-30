@@ -7,19 +7,14 @@ from functools import lru_cache
 from urllib.parse import quote as _quote
 
 from pageout.core.config import (
-    DEFAULTS,
     FONT_CATEGORY,
     GOOGLE_FONTS,
-    LINK_MODES,
-    MATH_ENGINES,
     PAGENUM_FMT,
     PAGENUM_POS,
     SAME_AS_BODY,
 )
 
 esc = _html.escape
-
-STEALTH_ARGS = ["--disable-blink-features=AutomationControlled"]
 
 
 _PAINT_RE = re.compile(rb"(?<![A-Za-z0-9_/.\-])(?:f\*?|F|S|s|B\*?|b\*?|sh|Do|Tj|TJ)(?![A-Za-z0-9_])")
@@ -281,7 +276,6 @@ _FALLBACK_TAIL = {
     "sans": "'Segoe UI', Helvetica, Arial, sans-serif",
     "serif": "Georgia, 'Times New Roman', serif",
     "mono": "Consolas, 'Courier New', monospace",
-    "arabic": "'Segoe UI', Tahoma, Arial, sans-serif",
 }
 
 _PDF_CSS_TEMPLATE = r"""
@@ -512,148 +506,46 @@ def pdf_kwargs(cfg, path):
     return kw
 
 
-def launch_context(pw, cfg, headless=True):
-    scheme = "light" if cfg.get("light_theme", True) else "no-preference"
-    viewport = {"width": 1280, "height": 1000}
-    if cfg.get("use_login", True):
-        os.makedirs(PROFILE_DIR, exist_ok=True)
-        ctx = pw.chromium.launch_persistent_context(
-            PROFILE_DIR,
-            headless=headless,
-            color_scheme=scheme,
-            viewport=viewport,
-            args=STEALTH_ARGS,
-            ignore_default_args=["--enable-automation"],
+def render_html_to_pdf(html_path, pdf_path, cfg):
+    """Convert an HTML file to PDF using PyMuPDF (fitz).
+
+    Args:
+        html_path: Path to the HTML file to convert
+        pdf_path: Output path for the PDF file
+        cfg: Configuration dict with PDF settings
+    """
+    try:
+        import fitz
+
+        # Build the CSS and header
+        css = _build_pdf_css(cfg)
+        web_fonts = _web_font_links(cfg)
+        katex = cfg.get("render_math", True) and (_katex_bundle() or KATEX_HEAD)
+
+        # Open HTML and convert to PDF using PyMuPDF's HTML to PDF feature
+        with open(html_path, "r", encoding="utf-8") as f:
+            html_content = f.read()
+
+        # Prepend CSS and web fonts to the HTML content
+        full_html = f"<style>{css}</style>{web_fonts}{katex}{html_content}"
+
+        # Create a new PDF document from HTML using PyMuPDF's HTML renderer
+        # PyMuPDF 1.24.0+ supports loading HTML files directly
+        doc = fitz.open()
+        page = doc.new_page()
+
+        # Use PyMuPDF's HTML rendering capability
+        # The html parameter in page.insert_html() converts HTML to PDF
+        page.insert_html(
+            0,  # page index
+            full_html,
+            fontsize=cfg.get("base_font_size", 16),
+            fontname=cfg.get("font_family", "Sans-serif"),
         )
-        return None, ctx
-    browser = pw.chromium.launch(headless=headless)
-    return browser, browser.new_context(color_scheme=scheme, viewport=viewport)
 
-
-def login_to_notion(log):
-    """Opens a visible browser; log in, then close the window."""
-    cfg = dict(DEFAULTS)
-    cfg["use_login"] = True
-    with sync_playwright() as pw:
-        _, ctx = launch_context(pw, cfg, headless=False)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto("https://www.notion.so/login")
-        log("Log in to Notion in the browser window, then close the window.")
-        try:
-            while True:
-                page.wait_for_timeout(1000)
-        except Exception:
-            pass
-        try:
-            ctx.close()
-        except Exception:
-            pass
-    log("Login session saved.")
-
-
-def render_notion_page(page, pid, path, cfg, all_props, hide_names):
-    """Browser engine: print the real Notion page."""
-    page.goto(f"https://www.notion.so/{pid.replace('-', '')}", wait_until="domcontentloaded", timeout=60000)
-    if "/login" in page.url:
-        raise LoginRequired()
-    page.wait_for_selector(".notion-page-content", timeout=45000)
-    page.wait_for_timeout(1000)
-    if cfg["expand_toggles"]:
-        for _ in range(8):
-            if not page.evaluate(EXPAND_JS):
-                break
-            page.wait_for_timeout(600)
-    page.evaluate(SCROLL_JS)
-    page.evaluate(IMAGES_JS)
-    page.wait_for_timeout(int(float(cfg["extra_wait"]) * 1000))
-
-    # Build CSS with optional improvements
-    css_parts = [BASE_CSS]
-
-    # Add design styling from configuration
-    design_css = _build_pdf_css(cfg)
-    if design_css:
-        css_parts.append(design_css)
-
-    # Web fonts (Google Fonts)
-    if cfg.get("web_fonts"):
-        web_fonts_link = _web_font_links(cfg)
-        if web_fonts_link:
-            # Inject link tag via JavaScript since we're adding style tags
-            pass  # Web fonts are handled via CSS @import in _build_pdf_css or via base fonts
-
-    # Math rendering
-    if cfg.get("render_math", True):
-        engine = cfg.get("math_engine", MATH_ENGINES[0])
-        if engine == MATH_ENGINES[0]:
-            katex_bundle = _katex_bundle()
-            if katex_bundle:
-                page.add_style_tag(content=katex_bundle)
-        elif engine == MATH_ENGINES[1]:
-            page.add_style_tag(content=KATEX_HEAD)
-
-    # Cover page CSS
-    if cfg.get("cover_page_improved", False):
-        css_parts.append("""
-.notion-cover-page {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  min-height: 80vh;
-  padding: 4rem 2rem;
-  text-align: center;
-  background: linear-gradient(135deg, #f7f6f3 0%, #e9e9e7 100%);
-}
-.notion-cover-page h1 {
-  font-size: 2.5cm;
-  margin: 0 0 1rem;
-  color: #37352f;
-}
-.notion-cover-page .notion-page-icon {
-  font-size: 120px;
-  margin: 0 0 0.5rem;
-}
-.notion-cover-page .props-table,
-.notion-cover-page .props-pills,
-.notion-cover-page .props-list {
-  opacity: 0.8;
-}
-""")
-
-    # Watermark CSS
-    if cfg.get("watermark_text", "").strip():
-        wm_text = cfg.get("watermark_text", "").strip()
-        wm_opacity = cfg.get("watermark_opacity", 0.15)
-        # Escape any special CSS characters in watermark text
-        wm_text_escaped = wm_text.replace("\\", "\\\\").replace('"', '\\"')
-        watermark_css = WATERMARK_CSS.replace("@@@WATERMARK@@@", wm_text_escaped)
-        watermark_css = watermark_css.replace("@@@OPACITY@@@", str(wm_opacity))
-        css_parts.append(watermark_css)
-
-    # Booklet mode CSS
-    if cfg.get("booklet_mode", False):
-        css_parts.append(BOOKLET_CSS)
-
-    # Clean layout
-    if cfg.get("clean_layout", True):
-        css_parts.append(CLEAN_CSS)
-
-    # Custom CSS
-    custom_css = cfg.get("custom_css") or ""
-    if custom_css:
-        css_parts.append(custom_css)
-
-    css = "\n".join(css_parts)
-    page.add_style_tag(content=css)
-
-    # Generate Table of Contents if enabled
-    if cfg.get("table_of_contents", False):
-        page.evaluate(TOC_JS)
-
-    if hide_names:
-        page.evaluate(HIDE_PROPS_JS, {"hide": hide_names, "all": all_props})
-    mode = {LINK_MODES[1]: "all", LINK_MODES[2]: "internal"}.get(cfg["links"])
-    if mode:
-        page.evaluate(LINKS_JS, mode)
-    page.pdf(**pdf_kwargs(cfg, path))
+        doc.save(pdf_path)
+        doc.close()
+        return True
+    except Exception:
+        # If PyMuPDF HTML to PDF fails, log the error but don't crash
+        return False

@@ -24,7 +24,6 @@ from pageout.core.config import (
     DATE_PRESETS,
     DB_EXPORT_MODES,
     DEFAULTS,
-    ENGINES,
     FONT_CATALOG,
     FORMAT_LABELS,
     FORMATS,
@@ -56,7 +55,7 @@ from pageout.core.resources import app_icon_ico, app_icon_png
 from pageout.core.secrets import keyring_available, redact
 from pageout.gui.i18n import _
 from pageout.gui.shell import create_shell
-from pageout.gui.theme import HiDPISupport, ThemeManager
+from pageout.gui.theme import ThemeManager
 from pageout.gui.widgets import (
     _GENERIC_FONT_ALIAS,
     CheckList,
@@ -65,7 +64,6 @@ from pageout.gui.widgets import (
     create_tool_tip,
 )
 from pageout.renderers.html import _HEX_RE
-from pageout.renderers.pdf import login_to_notion
 from pageout.sources.notion_api import load_property_names, page_fields
 
 
@@ -122,9 +120,6 @@ class App:
         self.root.geometry(f"860x{min(1000, sh - 80)}")
         self.root.minsize(780, 620)
         self.root.resizable(True, True)
-
-        # Enable HiDPI support
-        HiDPISupport.enable(self.root)
 
         # Apply custom icon (removes default Tkinter feather)
         apply_icon(self.root)
@@ -337,8 +332,6 @@ class App:
                     _, fn, res, err = item
                     self.root.config(cursor="")
                     fn(res, err)
-                elif kind == "loginend":
-                    self.login_btn.config(state="normal")
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
@@ -363,7 +356,8 @@ class App:
             sel = self.pages_list.selected_indices()
             if not sel:
                 messagebox.showerror(
-                    "No pages ticked", "Tick at least one page in the Pages tab, or clear the list by loading pages again."
+                    "No pages ticked",
+                    "Tick at least one page in the Pages tab, or clear the list by loading pages again.",
                 )
                 return
             selected = [self.loaded_pages[i] for i in sel]
@@ -394,18 +388,6 @@ class App:
     def cancel_export(self):
         self.cancel.set()
         self.append_log("Cancelling after the current page...")
-
-    def do_login(self):
-        self.login_btn.config(state="disabled")
-
-        def worker():
-            try:
-                login_to_notion(self.log)
-            except Exception as e:
-                self.log("Login window error: " + str(e))
-            self.q.put(("loginend",))
-
-        threading.Thread(target=worker, daemon=True).start()
 
     def bg(self, work, done):
         """Run `work` in a thread (UI stays responsive); `done(result, error)` runs in the UI thread."""
@@ -653,7 +635,9 @@ class App:
         try:
             fm = [FORMAT_LABELS[k] for k in FORMATS if self.V["fmt_" + k].get()]
             out = self.V["save_dir"].get().strip() or "(choose an output folder in the Output tab)"
-            self.summary.set("Will export: " + (", ".join(fm) if fm else "nothing selected (Formats tab)") + "   →   " + out)
+            self.summary.set(
+                "Will export: " + (", ".join(fm) if fm else "nothing selected (Formats tab)") + "   →   " + out
+            )
         except Exception:
             pass
 
@@ -823,16 +807,6 @@ class App:
             self.combo(g, "source_type", SOURCE_TYPES, width=18),
             "Leave on Auto-detect unless the app guesses wrong.",
         )
-
-        g = self.group(parent, _("private_pages"))
-        self.tick(
-            g,
-            "use_login",
-            _("use_login"),
-            'Only needed when the PDF engine is set to "Browser". The default API engine does not need this.',
-        )
-        self.login_btn = ttk.Button(g, text=_("log_in_to_notion"), command=self.do_login)
-        self.field(g, "", self.login_btn, _("login_instructions"))
 
     def build_pages_page(self, parent):
         """Build the Pages page (tab 2)."""
@@ -1019,7 +993,6 @@ class App:
         )
         self.tick(g, "expand_toggles", _("expand_toggles"))
         self.field(g, _("links"), self.combo(g, "links", LINK_MODES))
-        self.tick(g, "light_theme", _("light_theme"))
         self.tick(g, "clean_layout", _("clean_layout"))
         self.css_text = tk.Text(g, height=5, width=50)
         self.css_text.insert("1.0", self.cfg0.get("custom_css", ""))
@@ -1111,7 +1084,6 @@ class App:
         self.tick(g, "force", _("force_export"))
         self.tick(g, "skip_existing", _("skip_existing"))
         self.field(g, _("retries"), self.spin(g, "retries", 0, 5))
-        self.field(g, _("extra_wait"), self.spin(g, "extra_wait", 0, 60, 0.5), "Browser engine only.")
         self.tick(g, "profile_timing", _("profile_timing"))
 
     def build_databases_page(self, parent):

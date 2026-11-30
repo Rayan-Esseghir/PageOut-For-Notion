@@ -1,33 +1,29 @@
 """Export pipeline: plan pages, fetch, render, merge."""
 
+import hashlib
 import io
 import json
 import os
 import shutil
 import tempfile
 import threading
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from dataclasses import dataclass, field
 from urllib.parse import unquote, urlparse
 
 from notion_client import Client
-from playwright.sync_api import sync_playwright
 
 try:
     from pypdf import PdfWriter as PdfMerger  # pip install pypdf (recommended)
 except ImportError:
     from PyPDF2 import PdfMerger  # type: ignore[no-redef]  # fallback
 
-import hashlib
-import time
-from dataclasses import dataclass, field
-
 from pageout.core.assets import detect_ext, download
 from pageout.core.cache import ExportCache
 from pageout.core.config import (
     DB_EXPORT_MODES,
-    ENGINES,
     EXTS,
     FOLDERS,
     FORMAT_LABELS,
@@ -40,6 +36,10 @@ from pageout.core.config import (
 from pageout.core.database import index_html_body, index_markdown, write_csv
 from pageout.core.errors import Cancelled, LoginRequired
 from pageout.core.ir import Asset, plain_text
+from pageout.core.ir import walk as walk_ir
+from pageout.core.naming import build_name, clean_filename, format_date
+from pageout.core.resolver import Resolver
+from pageout.core.secrets import redact
 from pageout.core.timing import (
     TimingReport,
     get_timer,
@@ -64,16 +64,13 @@ except ImportError:
     SYNC_TARGETS = ["None"]
     sync_to_local_folder = sync_to_gdrive = sync_to_dropbox = sync_to_s3 = sync_to_git = None  # type: ignore[assignment]
     perform_sync = SyncReport = None  # type: ignore[assignment,misc]
-from pageout.core.ir import walk as walk_ir
-from pageout.core.naming import build_name, clean_filename, format_date
-from pageout.core.resolver import Resolver
-from pageout.core.secrets import redact
+
 from pageout.plugins.hooks import Hooks
 from pageout.renderers.base import R
 from pageout.renderers.docx import build_docx
 from pageout.renderers.html import _page_icon_html, blocks_html, esc, props_html, wrap_html
 from pageout.renderers.markdown import blocks_md, md_front_matter
-from pageout.renderers.pdf import launch_context, pdf_kwargs, remove_blank_pages, render_notion_page
+from pageout.renderers.pdf import remove_blank_pages, render_html_to_pdf
 from pageout.renderers.txt import blocks_txt
 from pageout.sources.notion_api import (
     api,
@@ -366,7 +363,7 @@ class Exporter:
     def prepare_images(self, it):
         c = self.cfg
         handling = c["img_handling"]
-        engine_api = c["engine"] == ENGINES[0]
+        engine_api = c["engine"] == "api"
         save_files = c["fmt_images"] or handling == IMG_MODES[1] or (handling == IMG_MODES[0] and c["fmt_md"])
         embed_pdf = c["fmt_pdf"] and engine_api and handling == IMG_MODES[0]
         need_bytes = save_files or c["fmt_docx"] or embed_pdf or (handling == IMG_MODES[0] and c["fmt_html"])
@@ -534,39 +531,21 @@ class Exporter:
         except Exception:
             pass
 
-    # ---- pdf ----
-    def pdf_browser(self, page, it, path, hide_names):
-        for attempt in range(int(self.cfg["retries"]) + 1):
-            try:
-                render_notion_page(page, it.id, path, self.cfg, self.all_props, hide_names)
-                return
-            except LoginRequired:
-                raise Exception(
-                    "Notion asked for a login. Use 'Log in to Notion' on the Source "
-                    "tab, sign in, close the window, then export again."
-                )
-            except Exception:
-                if attempt >= int(self.cfg["retries"]):
-                    raise
-                self.log(f"retrying: {it.label}")
-
-    def pdf_api(self, page, it, path, tmp):
+    def _render_pdf_from_html(self, it, path, tmp):
+        """Render PDF by converting HTML to PDF using PyMuPDF."""
         html = wrap_html(it.title, self.body_html(it, "pdf", None), self.cfg)
-        hp = os.path.join(tmp, f"{abs(hash(it.id))}.html")
+        hp = os.path.join(tmp, f"pdf_{abs(hash(it.id))}.html")
         with open(hp, "w", encoding="utf-8") as f:
             f.write(html)
-        page.goto(Path(hp).resolve().as_uri(), wait_until="load")
-        try:  # fonts / math finished (max 8 s, so a missing internet connection never hangs)
-            page.evaluate(
-                "Promise.race([document.fonts ? document.fonts.ready : 0, new Promise(r => setTimeout(r, 8000))])"
-            )
-        except Exception:
-            pass
-        page.pdf(**pdf_kwargs(self.cfg, path))
+
         try:
-            os.remove(hp)
-        except OSError:
-            pass
+            render_html_to_pdf(hp, path, self.cfg)
+            self._clean_pdf(path)
+        except Exception as e:
+            self.log(f"  PDF generation error: {e}")
+        finally:
+            if os.path.exists(hp):
+                os.remove(hp)
 
     # ---- main ----
     def _incremental_off_reason(self, formats, documents):
@@ -715,11 +694,8 @@ class Exporter:
             raise Exception("Pick at least one export format.")
         if not c["save_dir"].strip():
             raise Exception("Choose an output folder.")
-        use_api_pdf = c["engine"] == ENGINES[0]
         doc_formats = [f for f in formats if f != "pdf"]
-        need_tree = (
-            bool(doc_formats) or c["fmt_images"] or c["sub_mode"] != SUB_MODES[0] or ("pdf" in formats and use_api_pdf)
-        )
+        need_tree = bool(doc_formats) or c["fmt_images"] or c["sub_mode"] != SUB_MODES[0]
         inline = c["sub_mode"] == SUB_MODES[1]
 
         # Initialize timing
@@ -774,83 +750,11 @@ class Exporter:
         for k in range(1, min(total, window) + 1):  # pages are fetched in the background
             submit(k)  # while the previous one is being rendered
 
-        hide_names = [n for n in self.all_props if n not in self.shown_props] if self.all_props else []
         made_pdfs, combined_html, combined_md = [], [], []
         html_root = os.path.join(c["save_dir"], FOLDERS["html"])
         md_root = os.path.join(c["save_dir"], FOLDERS["md"])
         tmp = tempfile.mkdtemp(prefix="notion_export_")
-        pw = browser = ctx = None
         try:
-            if "pdf" in formats:
-                pw = sync_playwright().start()
-                pcfg = dict(c, use_login=bool(c["use_login"]) and not use_api_pdf)
-                browser, ctx = launch_context(pw, pcfg)
-
-            # Determine PDF workers for parallel processing
-            pdf_workers = max(1, min(int(c.get("workers", 4)), total)) if "pdf" in formats else 1
-            pdf_pool = ThreadPoolExecutor(max_workers=pdf_workers) if "pdf" in formats else None
-            pdf_futures = {}
-
-            def run_pdf_api(pcfg, it, path, hide_names, tmp_dir):
-                """Run PDF via API engine in a worker thread - creates own Playwright and browser."""
-                pdf_start = time.perf_counter()
-                thread_pw = thread_browser = thread_ctx = thread_page = None
-                try:
-                    # Disable use_login for parallel workers (persistent context not thread-safe)
-                    worker_cfg = dict(pcfg, use_login=False)
-                    thread_pw = sync_playwright().start()
-                    thread_browser, thread_ctx = launch_context(thread_pw, worker_cfg)
-                    thread_page = thread_ctx.new_page()
-                    self.pdf_api(thread_page, it, path, tmp_dir)
-                    self._clean_pdf(path)
-                finally:
-                    for obj in (thread_page, thread_ctx, thread_browser):
-                        try:
-                            if obj:
-                                obj.close()
-                        except Exception:
-                            pass
-                    if thread_pw:
-                        try:
-                            thread_pw.stop()
-                        except Exception:
-                            pass
-                if self.timing:
-                    elapsed_ms = (time.perf_counter() - pdf_start) * 1000
-                    with self._lock:
-                        self.timing.pdf.total_ms += elapsed_ms
-                        self.timing.pdf.count += 1
-
-            def run_pdf_browser(pcfg, it, path, hide_names, tmp_dir):
-                """Run PDF via Browser engine in a worker thread - creates own Playwright and browser."""
-                pdf_start = time.perf_counter()
-                thread_pw = thread_browser = thread_ctx = thread_page = None
-                try:
-                    # Disable use_login for parallel workers (persistent context not thread-safe)
-                    worker_cfg = dict(pcfg, use_login=False)
-                    thread_pw = sync_playwright().start()
-                    thread_browser, thread_ctx = launch_context(thread_pw, worker_cfg)
-                    thread_page = thread_ctx.new_page()
-                    self.pdf_browser(thread_page, it, path, hide_names)
-                    self._clean_pdf(path)
-                finally:
-                    for obj in (thread_page, thread_ctx, thread_browser):
-                        try:
-                            if obj:
-                                obj.close()
-                        except Exception:
-                            pass
-                    if thread_pw:
-                        try:
-                            thread_pw.stop()
-                        except Exception:
-                            pass
-                if self.timing:
-                    elapsed_ms = (time.perf_counter() - pdf_start) * 1000
-                    with self._lock:
-                        self.timing.pdf.total_ms += elapsed_ms
-                        self.timing.pdf.count += 1
-
             for i, it in enumerate(items, 1):
                 if self.cancel.is_set():
                     raise Cancelled()
@@ -878,12 +782,10 @@ class Exporter:
                             continue
                         try:
                             if fmt == "pdf":
-                                # Submit PDF generation to thread pool for parallel processing
-                                if use_api_pdf:
-                                    future = pdf_pool.submit(run_pdf_api, pcfg, it, path, hide_names, tmp)
-                                else:
-                                    future = pdf_pool.submit(run_pdf_browser, pcfg, it, path, hide_names, tmp)
-                                pdf_futures[it.id] = (future, it, path)
+                                # Render PDF via PyMuPDF API
+                                self._render_pdf_from_html(it, path, tmp)
+                                outputs[fmt] = path
+                                made_pdfs.append((it.label, path))
                             elif fmt == "html":
                                 body = self.body_html(it, "html", os.path.dirname(path), path)
                                 with open(path, "w", encoding="utf-8") as f:
@@ -944,33 +846,11 @@ class Exporter:
                         raise
                     self.failed.append((it.label, str(e).splitlines()[0][:100] if str(e) else "error"))
                     self.log(f"[{i}/{total}] FAILED: {it.label}")
-
-            # Wait for all PDF futures to complete
-            if pdf_pool:
-                for fid, (future, it, path) in pdf_futures.items():
-                    try:
-                        future.result()
-                        made_pdfs.append((it.label, path))
-                    except Exception as e:
-                        self.failed.append((f"{it.label} [pdf]", str(e).splitlines()[0][:100] if str(e) else "error"))
-                        self.log(f"FAILED pdf: {it.label}")
-                pdf_pool.shutdown(wait=True)
         finally:
             if cache is not None:
                 cache.save()
             if prefetch_pool:
                 prefetch_pool.shutdown(wait=False, cancel_futures=True)
-            for obj in (ctx, browser):
-                try:
-                    if obj:
-                        obj.close()
-                except Exception:
-                    pass
-            if pw:
-                try:
-                    pw.stop()
-                except Exception:
-                    pass
             shutil.rmtree(tmp, ignore_errors=True)
         self.progress(total, total)
 

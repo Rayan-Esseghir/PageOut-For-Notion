@@ -104,12 +104,11 @@ class FontPicker(tk.Toplevel):
     Features:
     - Favorites (⭐) and Recently Used sections
     - Search filtering
-    - Live preview with Arabic sample text
+    - Live preview text
     - Shows installed status (grey = not installed)
     """
 
-    SAMPLE = "The quick brown fox 0123456789  —  مرحبا بالعالم"
-    PREVIEW_TEXT_AR = "مرحبا بالعالم"
+    SAMPLE = "The quick brown fox jumps over the lazy dog 0123456789"
 
     def __init__(
         self,
@@ -199,24 +198,11 @@ class FontPicker(tk.Toplevel):
         preview_frame.pack(fill="x", padx=10, pady=4)
         ttk.Label(preview_frame, text=_("font_preview"), font=("", 9, "bold")).pack(anchor="w")
 
-        # Preview with Latin text
+        # Preview
         self.preview = tk.Label(
             preview_frame, text=self.SAMPLE, bg="white", relief="solid", borderwidth=1, height=2, wraplength=520
         )
         self.preview.pack(fill="x", pady=2)
-
-        # Preview with Arabic text
-        self.preview_ar = tk.Label(
-            preview_frame,
-            text=self.PREVIEW_TEXT_AR,
-            bg="white",
-            relief="solid",
-            borderwidth=1,
-            height=1,
-            font=("", 16),
-            fg="#6b7280",
-        )
-        self.preview_ar.pack(fill="x", pady=2)
 
         # Font size preview
         size_frame = ttk.Frame(preview_frame)
@@ -240,7 +226,6 @@ class FontPicker(tk.Toplevel):
         fam = self.family_for(self.chosen) if self.chosen else None
         size = self.size_var.get()
         self.preview.config(font=(fam, size) if fam else ("", size))
-        self.preview_ar.config(font=(fam, size) if fam else ("", size))
 
     def family_for(self, name):
         fam = _GENERIC_FONT_ALIAS.get(name, name)
@@ -285,7 +270,6 @@ class FontPicker(tk.Toplevel):
         fam = self.family_for(self.chosen) if self.chosen else None
         size = self.size_var.get()
         self.preview.config(font=(fam, size) if fam else ("", size))
-        self.preview_ar.config(font=(fam, size) if fam else ("", size))
 
     def on_click(self, e):
         ln = int(self.txt.index(f"@{e.x},{e.y}").split(".")[0])
@@ -433,95 +417,6 @@ class SidebarNav(ttk.Frame):
     def get_selection(self) -> Optional[str]:
         """Get currently selected key."""
         return self.current_key
-
-
-class ThemeSelector(ttk.Frame):
-    """Theme selector widget (Light/Dark/System) supporting either theme_manager or variable."""
-
-    def __init__(
-        self,
-        parent,
-        theme_manager=None,
-        variable: Optional[tk.Variable] = None,
-        command: Optional[Callable] = None,
-        on_change: Optional[Callable] = None,
-        **kwargs,
-    ):
-        super().__init__(parent, **kwargs)
-        self.theme_manager = theme_manager
-        self.on_change = command or on_change
-        if variable is not None:
-            self.variable = variable
-        elif theme_manager is not None and hasattr(theme_manager, "current_theme"):
-            self.variable = tk.StringVar(value=theme_manager.current_theme)
-        else:
-            self.variable = tk.StringVar(value="light")
-        self._build()
-
-    def _build(self):
-        ttk.Label(self, text=_("theme_label")).pack(side="left", padx=(0, 8))
-        for value, label in [("light", _("theme_light")), ("dark", _("theme_dark")), ("system", _("theme_system"))]:
-            ttk.Radiobutton(
-                self,
-                text=label,
-                variable=self.variable,
-                value=value,
-                command=self._on_change,
-            ).pack(side="left", padx=4)
-
-    def _on_change(self):
-        val = self.variable.get()
-        if self.theme_manager and hasattr(self.theme_manager, "apply_theme"):
-            self.theme_manager.apply_theme(val)
-        if self.on_change:
-            self.on_change(val)
-
-
-class UIScaleSelector(ttk.Frame):
-    """UI Scale selector widget supporting either theme_manager or variable."""
-
-    def __init__(
-        self,
-        parent,
-        theme_manager=None,
-        variable: Optional[tk.Variable] = None,
-        command: Optional[Callable] = None,
-        on_change: Optional[Callable] = None,
-        **kwargs,
-    ):
-        super().__init__(parent, **kwargs)
-        self.theme_manager = theme_manager
-        self.on_change = command or on_change
-        if variable is not None:
-            self.variable = variable
-        elif theme_manager is not None and hasattr(theme_manager, "ui_scale"):
-            self.variable = tk.DoubleVar(value=theme_manager.ui_scale)
-        else:
-            self.variable = tk.DoubleVar(value=1.0)
-        self._build()
-
-    def _build(self):
-        ttk.Label(self, text=_("ui_scale")).pack(side="left", padx=(0, 8))
-        scale = ttk.Scale(
-            self,
-            from_=0.8,
-            to=1.5,
-            variable=self.variable,
-            orient="horizontal",
-            length=120,
-            command=self._on_scale_change,
-        )
-        scale.pack(side="left", padx=4)
-        self.value_label = ttk.Label(self, text=f"{self.variable.get():.1f}x")
-        self.value_label.pack(side="left", padx=4)
-
-    def _on_scale_change(self, value):
-        scale_val = float(value)
-        self.value_label.config(text=f"{scale_val:.1f}x")
-        if self.theme_manager and hasattr(self.theme_manager, "set_ui_scale"):
-            self.theme_manager.set_ui_scale(scale_val)
-        if self.on_change:
-            self.on_change(scale_val)
 
 
 class ColorPicker(ttk.Frame):

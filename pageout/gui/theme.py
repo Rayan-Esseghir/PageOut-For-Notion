@@ -1,9 +1,7 @@
 """Theme and styling support for the PageOut GUI.
 
 This module provides:
-- Light/dark/system theme switching
-- HiDPI support
-- UI font scaling
+- Light theme support
 - Custom ttk styling
 """
 
@@ -18,7 +16,6 @@ except ImportError:
     tk = None
     ttk = None
     tkfont = None
-
 
 # Theme colors
 LIGHT_THEMES = {
@@ -54,19 +51,19 @@ LIGHT_THEMES = {
     },
 }
 
+
 class ThemeManager:
     """Manages GUI themes and styling."""
 
     def __init__(self, root):
         self.root = root
-        self.current_theme = "light"  # light, dark, or system
-        self.ui_scale = 1.0
+        self.current_theme = "light"  # Only light theme supported
         self.style = ttk.Style()
         self._configure_base_style()
 
     def _configure_base_style(self):
         """Set up base ttk styling that works across themes."""
-        # Default font - will be scaled by set_ui_scale
+        # Default font
         try:
             base_font = ("Segoe UI", 10) if sys.platform.startswith("win") else ("Helvetica", 10)
             self.style.configure(".", font=base_font)
@@ -83,35 +80,7 @@ class ThemeManager:
     def apply_theme(self, theme_name: str = "light"):
         """Apply a theme by name."""
         self.current_theme = theme_name
-        if theme_name == "system":
-            self._apply_system_theme()
-        elif theme_name == "light":
-            self._apply_light_theme()
-        else:
-            self._apply_dark_theme()
-
-    def _apply_system_theme(self):
-        """Apply theme based on system preference."""
-        if self._is_system_dark():
-            self._apply_dark_theme()
-        else:
-            self._apply_light_theme()
-
-    def _is_system_dark(self) -> bool:
-        """Detect if system theme is dark (Windows 10+)."""
-        if sys.platform != "win32":
-            return False
-        try:
-            import winreg
-
-            # Check Windows registry for app theme
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
-            ) as key:
-                value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
-                return value == 0
-        except Exception:
-            return False
+        self._apply_light_theme()
 
     def _apply_light_theme(self):
         """Apply light theme styling."""
@@ -123,93 +92,9 @@ class ThemeManager:
         except Exception:
             pass
 
-    def _apply_dark_theme(self):
-        """Apply dark theme styling."""
-        dark = DARK_THEMES.get("Dark", {})
-        bg = dark.get("bg", "#1f2937")
-        fg = dark.get("fg", "#f3f4f6")
-        hint = dark.get("hint", "#9ca3af")
-        btn_bg = dark.get("button", "#374151")
-
-        self.style.configure("TFrame", background=bg)
-        self.style.configure("TLabel", background=bg, foreground=fg)
-        self.style.configure("TLabelframe", background=bg, foreground=fg)
-        self.style.configure("TLabelframe.Label", background=bg, foreground=fg)
-        self.style.configure("TEntry", fieldbackground="#374151", foreground=fg)
-        self.style.configure("TCombobox", fieldbackground="#374151", foreground=fg)
-        self.style.configure("TSpinbox", fieldbackground="#374151", foreground=fg)
-        self.style.configure("TButton", background=btn_bg, foreground=fg)
-        self.style.configure("TCheckbutton", background=bg, foreground=fg, activebackground=bg)
-        self.style.configure("TRadiobutton", background=bg, foreground=fg, activebackground=bg)
-        self.style.configure("TNotebook", background=bg)
-        self.style.configure("TNotebook.Tab", background=dark.get("tab", "#374151"), foreground=fg)
-        self.style.map("TNotebook.Tab", background=[("selected", bg)], foreground=[("selected", fg)])
-        self.style.configure("Vertical.TScrollbar", background=btn_bg, troughcolor=bg)
-        self.style.configure("Hint.TLabel", foreground=hint)
-
-        # Ensure checkbutton and radiobutton indicator colors work in dark mode
-        # Use style mapping for proper dark mode appearance
-        self.style.map(
-            "TCheckbutton",
-            background=[("active", bg)],
-            foreground=[("active", fg)],
-            indicatorbackground=[("selected", "#60a5fa"), ("!selected", bg)],
-            indicatorforeground=[("selected", "#1f2937"), ("!selected", fg)],
-        )
-        self.style.map(
-            "TRadiobutton",
-            background=[("active", bg)],
-            foreground=[("active", fg)],
-            indicatorbackground=[("selected", "#60a5fa"), ("!selected", bg)],
-            indicatorforeground=[("selected", fg), ("!selected", fg)],
-        )
-
-        # Update root background
-        self.root.configure(background=bg)
-
     def get_accent_color(self) -> str:
         """Get the current accent color for the active theme."""
         return "#37352f"  # Default accent
-
-    def set_ui_scale(self, scale: float):
-        """Set UI font scale factor (0.8 - 1.5)."""
-        self.ui_scale = max(0.8, min(1.5, scale))
-        try:
-            base_size = int(10 * self.ui_scale)
-            heading_size = int(15 * self.ui_scale)
-            base_font = ("Segoe UI", base_size) if sys.platform.startswith("win") else ("Helvetica", base_size)
-            heading_font = (
-                ("Segoe UI", heading_size, "bold")
-                if sys.platform.startswith("win")
-                else ("Helvetica", heading_size, "bold")
-            )
-            self.style.configure(".", font=base_font)
-            self.style.configure("Head.TLabel", font=heading_font)
-            self.style.configure("Hint.TLabel", font=("", int(9 * self.ui_scale)))
-            self.style.configure("Accent.TButton", font=("", int(11 * self.ui_scale), "bold"))
-            self.style.configure("TNotebook.Tab", padding=(int(11 * self.ui_scale), int(6 * self.ui_scale)))
-        except Exception:
-            pass
-
-
-class HiDPISupport:
-    """HiDPI screen support utilities."""
-
-    @staticmethod
-    def enable(root) -> None:
-        """Enable HiDPI awareness for the given root window."""
-        if sys.platform != "win32":
-            return
-
-        try:
-            import ctypes
-
-            try:
-                ctypes.windll.shcore.SetProcessDpiAwareness(1)  # PROCESS_PER_MONITOR_DPI_AWARE
-            except Exception:
-                ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
 
 
 def get_font_family(installed_fonts: set, font_name: str) -> Optional[str]:

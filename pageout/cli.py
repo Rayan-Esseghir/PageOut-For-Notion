@@ -17,7 +17,6 @@ from pageout.core.config import (
     APP_VERSION,
     DB_EXPORT_MODES,
     DEFAULTS,
-    ENGINES,
     FORMATS,
     LINK_MODES,
     MD_PRESETS,
@@ -333,7 +332,7 @@ def make_config(args, warn):
     if args.token:
         cfg["token"] = args.token
     if args.engine:
-        cfg["engine"] = ENGINES[0 if args.engine == "api" else 1]
+        cfg["engine"] = "api"
     if args.sub_pages:
         cfg["sub_mode"] = pick(args.sub_pages, SUB_MODES, "sub-pages mode")
     if args.links:

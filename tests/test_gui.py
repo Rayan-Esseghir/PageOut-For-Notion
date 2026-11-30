@@ -94,9 +94,7 @@ def test_headless_gui_smoke():
 
     # Verify theme module
     assert hasattr(theme, "ThemeManager")
-    assert hasattr(theme, "HiDPISupport")
     assert hasattr(theme, "LIGHT_THEMES")
-    assert hasattr(theme, "DARK_THEMES")
 
     # Verify widgets module
     assert hasattr(widgets, "ScrollableFrame")
@@ -192,27 +190,7 @@ def test_theme_manager_initialization():
     try:
         tm = ThemeManager(root)
         assert tm.current_theme == "light"
-        assert not tm.is_dark()
         assert tm.get_accent_color() == "#37352f"
-
-        # Test dark theme
-        tm.apply_theme("dark")
-        assert tm.is_dark()
-        assert tm.get_accent_color() == "#60a5fa"
-    finally:
-        root.destroy()
-
-
-def test_hidpi_support():
-    """U1: Test HiDPI support module."""
-    import tkinter as tk
-
-    from pageout.gui.theme import HiDPISupport
-
-    root = tk.Tk()
-    try:
-        # Should not raise on non-Windows or if ctypes fails
-        HiDPISupport.enable(root)
     finally:
         root.destroy()
 

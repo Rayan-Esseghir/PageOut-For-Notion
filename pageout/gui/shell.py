@@ -6,7 +6,6 @@ This module provides the top-level UI shell including:
 - Status bar with progress indicator
 - Simple/Advanced mode toggle
 - Keyboard shortcuts
-- Theme selector integration
 """
 
 import tkinter as tk
@@ -14,8 +13,7 @@ from tkinter import ttk
 
 from pageout.core.config import DEFAULTS
 from pageout.gui.i18n import _
-from pageout.gui.theme import ThemeManager
-from pageout.gui.widgets import ModeToggle, SidebarNav, ThemeSelector, UIScaleSelector
+from pageout.gui.widgets import ModeToggle, SidebarNav
 
 
 class ShellUI:
@@ -34,14 +32,10 @@ class ShellUI:
         self.root = root
         self.app = app_ui
         self.presenter = presenter
-        self.theme_manager = ThemeManager(root)
         self._sidebar = None
         self._menu_bar = None
         self._status_bar = None
         self._mode_toggle_var = tk.StringVar(value=DEFAULTS.get("ui_mode", "advanced"))
-
-        # Initialize theme from config
-        self.theme_manager.apply_theme("light")
 
     def build_shell(self):
         """Build the complete shell UI."""
@@ -178,22 +172,6 @@ class ShellUI:
         )
         self.mode_toggle.pack(fill="x", pady=(0, 8))
 
-    def _build_sidebar_footer(self, parent):
-        """Build the footer area of sidebar with theme/UI scale selectors."""
-        footer = ttk.Frame(parent)
-        footer.pack(side="bottom", fill="x", pady=(8, 0))
-
-        # Separator
-        ttk.Separator(footer, orient="horizontal").pack(fill="x", pady=(0, 8))
-
-        # Theme selector
-        self.theme_selector = ThemeSelector(
-            footer,
-            variable=self.app.V.get("theme", tk.StringVar(value="light")),
-            command=self._on_theme_change,
-        )
-        self.theme_selector.pack(fill="x", pady=2)
-
     def _build_content_area(self):
         """Build the main content area (replaces ttk.Notebook)."""
         self.content_frame = ttk.Frame(self.main_container)
@@ -278,23 +256,6 @@ class ShellUI:
         else:
             # Advanced mode - show all pages including Databases
             pass  # All pages are available
-
-    def _on_theme_change(self, theme_name):
-        """Handle theme change."""
-        self.theme_manager.apply_theme(theme_name)
-        if "theme" in self.app.V:
-            self.app.V["theme"].set(theme_name)
-
-        # Update dark/light specific UI
-        self._update_theme_ui()
-
-    def _update_theme_ui(self):
-        """Update UI elements that depend on theme."""
-        # Update log box background
-        if hasattr(self.app, "log_box"):
-            self.app.log_box.config(bg="#ffffff", fg="#111827", insertbackground="#111827")
-            else:
-                self.app.log_box.config(bg="#f7f7f7", fg="#000000", insertbackground="#000000")
 
     def _build_status_bar(self):
         """Build the status bar at the bottom."""

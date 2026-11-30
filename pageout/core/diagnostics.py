@@ -5,7 +5,6 @@ Collects system information to help users troubleshoot export issues.
 
 import os
 import platform
-import subprocess
 import sys
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
@@ -43,9 +42,6 @@ class DiagnosticsCollector:
 
         # Write access to config folder
         results.append(self.check_write_access())
-
-        # Chromium/Chromium-based browser
-        results.append(self.check_chromium())
 
         # Notion token status
         results.append(self.check_token())
@@ -168,46 +164,6 @@ class DiagnosticsCollector:
             )
         except Exception as e:
             return DiagnosticResult(name="Write Access", status="WARNING", message="Write check failed", detail=str(e))
-
-    def check_chromium(self) -> DiagnosticResult:
-        """Check for Chromium/Chrome browser for Browser engine."""
-        # Check common Chromium/Chrome paths on Windows
-        chrome_paths = [
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Users\%s\AppData\Local\Google\Chrome\Application\chrome.exe"
-            % (os.environ.get("USERPROFILE", "").split("\\")[-1] if "\\" in os.environ.get("USERPROFILE", "") else ""),
-        ]
-
-        for path in chrome_paths:
-            if os.path.exists(path):
-                return DiagnosticResult(
-                    name="Browser (Chromium)", status="OK", message="Chrome/Chromium found", detail=path
-                )
-
-        # Try to find via 'where' command on Windows
-        if sys.platform.startswith("win"):
-            try:
-                result = subprocess.run(["where", "chrome"], capture_output=True, text=True, timeout=5)
-                if result.returncode == 0:
-                    return DiagnosticResult(
-                        name="Browser (Chromium)",
-                        status="OK",
-                        message="Chrome found in PATH",
-                        detail=result.stdout.split()[0],
-                    )
-            except Exception:
-                pass
-
-        return DiagnosticResult(
-            name="Browser (Chromium)",
-            status="WARNING",
-            message="Browser engine needs Chrome/Chromium",
-            detail="Install Google Chrome or Microsoft Edge for Browser engine exports",
-            critical=False,
-        )
 
     def check_token(self) -> DiagnosticResult:
         """Check Notion token status."""
