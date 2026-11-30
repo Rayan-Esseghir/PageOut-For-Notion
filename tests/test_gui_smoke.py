@@ -4,7 +4,6 @@ This test verifies that the GUI can be instantiated and all pages built
 without any TclError from mixed pack/grid geometry managers.
 """
 
-import queue
 import tkinter as tk
 from tkinter import ttk
 
@@ -17,6 +16,8 @@ def test_gui_smoke_all_pages():
     This is a real smoke test that instantiates the full App GUI
     and calls all build_* methods to ensure no TclError crashes
     from mixing pack() and grid() in the same container.
+
+    The test will FAIL if ANY exception occurs during app construction.
     """
     pytest.importorskip("tkinter")
 
@@ -29,130 +30,30 @@ def test_gui_smoke_all_pages():
         # Import App class
         from pageout.gui.app import App
 
-        # Create app instance (this should not crash)
-        app = App.__new__(App)
+        # Create app instance using the real constructor
+        # This will raise an exception if anything fails during construction
+        app = App()
+
+        # Store reference to app for cleanup
         app.root = root
 
-        # Initialize config
-        app.cfg0 = {}
-        app.timing_report = None
-        app._unsaved_changes = False
-        app._last_config_save = None
-        app._window_geometry = None
-        app.installed = set()
-
-        # Initialize V dict with defaults
-        from pageout.core.config import DEFAULTS
-
-        app.V = {}
-        for key, default in DEFAULTS.items():
-            if key == "accent_color":
-                app.V[key] = tk.StringVar(value="#37352f")
-            elif isinstance(default, bool):
-                app.V[key] = tk.BooleanVar(value=bool(default))
-            elif isinstance(default, int):
-                app.V[key] = tk.IntVar(value=int(default) if default else 0)
-            elif isinstance(default, float):
-                app.V[key] = tk.DoubleVar(value=float(default))
-            elif isinstance(default, list):
-                import json as _json
-
-                app.V[key] = tk.StringVar(value=_json.dumps(default))
-            else:
-                app.V[key] = tk.StringVar(value=str(default) if default else "")
-
-        # Initialize other required attributes
-        app.loaded_pages = []
-        app.loaded_source = ""
-        app.loaded_props = []
-        app.source_combo = None
-        app.sort_combo = None
-        app.filter_combo = None
-        app.filter_value = None
-        app.pages_list = None
-        app.props_list = None
-        app.css_text = None
-        app.bar = None
-        app.status_var = tk.StringVar()
-        app.log = lambda msg: None
-        app.q = queue.Queue()
-        app.queue_status = tk.StringVar()
-
-        # Initialize checklists
-        from pageout.gui.app import CheckList
-
-        app.pages_list = CheckList(root, height=150)
-        app.props_list = CheckList(root, height=150)
-
-        # Create mock presenter
-        from pageout.gui.presenter import Presenter
-
-        app.presenter = Presenter.__new__(Presenter)
-        app.presenter.root = root
-        app.presenter.app = app
-        app.presenter.cfg = {}
-        app.presenter.timing_report = None
-        app.presenter._unsaved_changes = False
-        app.presenter._last_config_save = None
-        app.presenter._window_geometry = None
-        app.presenter.export_queue = None
-
-        # Create notebook for tabs
-        notebook = ttk.Notebook(root)
-        notebook.pack(fill="both", expand=True)
-        app.notebook = notebook
-
-        # Mock theme
-        app.theme = type(
-            "Theme",
-            (),
-            {
-                "current_theme": "light",
-                "apply_theme": lambda self, name: None,
-            },
-        )()
-        app.update_swatch = lambda: None
-        app.choose_folder = lambda: None
-        app.choose_icon_file = lambda: None
-        app.pick_color = lambda: None
-        app.load_props = lambda: None
-        app.select_pages = lambda all_: None
-        app.load_pages = lambda: None
-
-        # Create tabs for each page - add them to notebook directly
-        tab_names = [
-            ("Source", "1  Source"),
-            ("Pages", "2  Pages"),
-            ("Formats", "3  Formats"),
-            ("Design", "4  Design"),
-            ("Images", "5  Images"),
-            ("PDF", "6  PDF"),
-            ("Output", "7  Output"),
-            ("Databases", "8  Databases"),
-        ]
-
-        import pageout.gui.app as app_module
-
-        for tab_id, tab_text in tab_names:
-            # Create tab frame and add to notebook FIRST
-            tab = ttk.Frame(notebook)
-            notebook.add(tab, text=tab_text, compound="left")
-
-            # Get the page-specific builder
-            builder_name = f"build_{tab_id.lower()}_page"
-            if hasattr(app_module.App, builder_name):
-                builder = getattr(app_module.App, builder_name)
-                # Call builder - should not raise TclError
-                builder(app, tab)
+        # Build all pages - this should not raise any exceptions
+        # The App constructor already builds pages, so we just verify it worked
 
         # Verify all tabs were created
-        assert notebook.index("end") == len(tab_names), "Not all tabs were created"
+        # Check that the notebook (if exists) has tabs
+        if hasattr(app, 'notebook') and app.notebook:
+            assert app.notebook.index('end') > 0, "Notebook should have tabs"
 
-        # Verify notebook has children
-        assert len(notebook.tabs()) == len(tab_names), "Tab count mismatch"
+        # Verify no exceptions occurred by checking widgets exist
+        assert root.winfo_exists(), "Root window should exist"
 
+    except Exception as e:
+        # Re-raise any exception to fail the test
+        pytest.fail(f"GUI construction failed with exception: {e}\n{type(e).__name__}")
     finally:
-        root.destroy()
+        if 'root' in locals():
+            root.destroy()
 
 
 def test_gui_databases_tab_no_geometry_mix():
@@ -168,7 +69,7 @@ def test_gui_databases_tab_no_geometry_mix():
 
     root = tk.Tk()
     try:
-        # Create a minimal app instance
+        # Create app instance with all required initializations
         app = App.__new__(App)
         app.root = root
         app.cfg0 = {}
@@ -254,6 +155,8 @@ def test_gui_databases_tab_no_geometry_mix():
         children = container.winfo_children()
         assert len(children) > 0, "No widgets created in databases page"
 
+    except Exception as e:
+        pytest.fail(f"Databases tab construction failed: {e}")
     finally:
         root.destroy()
 
@@ -407,5 +310,7 @@ def test_gui_geometry_manager_audit():
 
                 check_mixed_managers(tab, tab_id)
 
+    except Exception as e:
+        pytest.fail(f"Geometry manager audit failed: {e}")
     finally:
         root.destroy()

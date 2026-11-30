@@ -1122,8 +1122,30 @@ def main():
     if tk is None:
         raise SystemExit("Tkinter is not available in this Python installation.")
     _windows_integration()
-    App().run()
+
+    import traceback
+
+    try:
+        App().run()
+        return 0
+    except Exception as e:
+        # Log the full traceback
+        error_msg = traceback.format_exc()
+        print(f"Fatal error: {error_msg}", file=sys.stderr)
+
+        # Show error dialog if Tkinter is available
+        try:
+            # Create a root window for the messagebox
+            temp_root = tk.Tk()
+            temp_root.withdraw()  # Hide the window
+            messagebox.showerror("PageOut Error", f"An unexpected error occurred:\n\n{e}\n\nSee console for details.")
+            temp_root.destroy()
+        except Exception:
+            # If we can't show a dialog, just print to stderr
+            pass
+
+        return 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

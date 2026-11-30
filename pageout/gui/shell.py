@@ -160,8 +160,21 @@ class ShellUI:
         )
         self._sidebar.pack(fill="both", expand=True, pady=(8, 0))
 
-        # Theme selector at bottom of sidebar
+        # Footer with app version at bottom of sidebar
         self._build_sidebar_footer(sidebar_frame)
+
+    def _build_sidebar_footer(self, parent):
+        """Build footer with app version at bottom of sidebar."""
+        from pageout.core.config import APP_VERSION
+
+        footer = ttk.Frame(parent)
+        footer.pack(side="bottom", fill="x", padx=8, pady=(8, 8))
+        ttk.Label(
+            footer,
+            text=f"v{APP_VERSION}",
+            style="Hint.TLabel",
+            anchor="center",
+        ).pack(fill="x")
 
     def _build_mode_toggle(self, parent):
         """Build the Simple/Advanced mode toggle."""

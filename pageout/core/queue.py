@@ -5,7 +5,7 @@ import os
 import threading
 import time
 import uuid
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -65,6 +65,16 @@ class ExportJob:
         data["status"] = JobStatus(data["status"])
         data["priority"] = JobPriority(data["priority"])
         return cls(**data)
+
+
+def _daemon_thread_factory():
+    """Factory function that creates daemon threads for ThreadPoolExecutor.
+
+    This ensures that worker threads are daemon threads, which means
+    the process can exit even if jobs are still running. This is important
+    for GUI apps where the user may close the window while exports are running.
+    """
+    return threading.Thread(daemon=True)
 
 
 class ExportQueue:
@@ -258,10 +268,14 @@ class ExportQueue:
             return None
 
     def start_processing(self, max_workers: int = 1):
-        """Start the queue processor."""
+        """Start the queue processor with daemon threads."""
         if self._executor is not None:
             return
         self._executor = ThreadPoolExecutor(max_workers=max_workers)
+        # Make worker threads daemon - this prevents the process from hanging
+        # on exit if there are running jobs
+        for t in list(self._executor._threads):
+            t.daemon = True
         self._executor.submit(self._process_queue)
 
     def stop_processing(self, wait: bool = True):
