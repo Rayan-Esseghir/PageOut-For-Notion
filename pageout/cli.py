@@ -51,7 +51,7 @@ from pageout.core.sources import (
 )
 
 FORMAT_ALIASES = {"markdown": "md", "text": "txt", "word": "docx"}
-ALL_FORMATS = FORMATS + ["images"]
+ALL_FORMATS = list(FORMATS)
 EXIT_OK, EXIT_PROBLEMS, EXIT_USAGE, EXIT_CANCEL = 0, 1, 2, 130
 
 

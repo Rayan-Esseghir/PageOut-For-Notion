@@ -651,7 +651,7 @@ class App:
 
     def update_summary(self, *_):
         try:
-            fm = [FORMAT_LABELS[k] for k in FORMATS + ["images"] if self.V["fmt_" + k].get()]
+            fm = [FORMAT_LABELS[k] for k in FORMATS if self.V["fmt_" + k].get()]
             out = self.V["save_dir"].get().strip() or "(choose an output folder in tab 8)"
             self.summary.set("Will export: " + (", ".join(fm) if fm else "nothing selected (tab 3)") + "   →   " + out)
         except Exception:
@@ -728,7 +728,7 @@ class App:
         self.presenter.apply_window_geometry()
 
         # Update the summary line
-        for k in FORMATS + ["images"]:
+        for k in FORMATS:
             self.V["fmt_" + k].trace_add("write", self.update_summary)
         self.V["save_dir"].trace_add("write", self.update_summary)
         self.update_summary()
@@ -890,7 +890,7 @@ class App:
         V = self.V
         g = self.group(parent, _("export_as"))
         ff = ttk.Frame(g)
-        for n, k in enumerate(FORMATS + ["images"]):
+        for n, k in enumerate(FORMATS):
             ttk.Checkbutton(ff, text=FORMAT_LABELS[k], variable=V["fmt_" + k]).grid(
                 row=n // 4, column=n % 4, sticky="w", padx=(0, 22), pady=3
             )
