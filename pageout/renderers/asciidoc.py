@@ -96,48 +96,34 @@ def blocks_asciidoc(blocks, r, depth=0):
         if t in ("paragraph", "text"):
             block = [pad + text]
         elif t == "heading":
-            # AsciiDoc uses underlines or over/under
-            level_chars = ["=", "==", "===", "====", "~~~~~"]
-            if b.level <= len(level_chars):
-                underline = level_chars[b.level - 1]
-                if depth > 0:
-                    lines.append(pad + text)
-                    lines.append(pad + underline)
-                else:
-                    block = [pad + text, pad + underline]
-            else:
-                block = [pad + text]
+            prefix = "=" * min(b.level + 1, 6)
+            block = [f"{pad}{prefix} {text}"]
         elif t in ("quote", "callout"):
-            prefix = ""
-            if t == "callout" and b.icon:
-                prefix = f"{b.icon} "
+            prefix = f"{b.icon} " if (t == "callout" and b.icon) else ""
             inner = prefix + text
             if t == "callout":
-                # Use admonition for callouts
-                lines.append(pad + f".[{b.icon or 'NOTE'}]")
-                lines.append(pad + "[source,note]")
-                lines.extend(pad + "----" for _ in range(1))
+                lines.append(pad + "[NOTE]")
+                lines.append(pad + "====")
                 lines.extend(pad + ln for ln in inner.split("\n"))
-                lines.append(pad + "----")
-                block = []
+                lines.append(pad + "====")
             else:
-                # Blockquote
                 lines.append(pad + "[quote]")
                 lines.append(pad + "____")
-                lines.extend(pad + "  " + ln for ln in inner.split("\n"))
+                lines.extend(pad + ln for ln in inner.split("\n"))
                 lines.append(pad + "____")
-                block = []
+            block = []
             after = []
         elif t == "code":
-            lang = b.language or "asciidoc"
-            block = [pad + "----", pad + f"[{lang}]"]
+            lang = b.language or "text"
+            block = [pad + f"[source,{lang}]", pad + "----"]
             block.extend([pad + ln for ln in plain_text(b.text).split("\n")])
             block.append(pad + "----")
         elif t == "divider":
             block = [pad + "''''"]
         elif t == "equation":
-            block = [pad + ".. latexmath::", ""]
-            block.extend([pad + "    " + ln for ln in b.expression.split("\n")])
+            block = [pad + "[latexmath]", pad + "++++"]
+            block.extend([pad + ln for ln in b.expression.split("\n")])
+            block.append(pad + "++++")
         elif t == "image":
             m = b.media
             if m and m.url:
@@ -159,27 +145,26 @@ def blocks_asciidoc(blocks, r, depth=0):
         elif t == "bookmark":
             block = [pad + f"link:{b.url}[{escape_asciidoc(b.url)}]"]
         elif t == "toggle":
-            # Use collapsible section for toggles
             if r.expand:
                 lines.append(pad + "[%collapsible]")
                 lines.append(pad + f".{text}")
-                lines.append(pad + "====>")
+                lines.append(pad + "====")
                 if kids:
                     lines.extend(_trim(blocks_asciidoc(kids, r, depth + 1)))
-                lines.append(pad + "<==")
+                lines.append(pad + "====")
                 block = []
                 after = []
             else:
-                block = [pad + f"**{text}**"]
+                block = [pad + f"*{text}*"]
         elif t == "table":
-            rows = [[escape_asciidoc(rt_adoc(c, r)) for c in row] for row in b.rows]
+            rows = [[rt_adoc(c, r).replace("|", "\\|") for c in row] for row in b.rows]
             if rows:
                 width = max(len(x) for x in rows)
                 rows = [x + [""] * (width - len(x)) for x in rows]
-                block = [pad + "[options(header,cols=" + ",".join(["*"] * width) + ")"]
-                block.append(pad + "|===")
+                cols = ",".join(["1"] * width)
+                block = [pad + f'[cols="{cols}", options="header"]', pad + "|==="]
                 for row in rows:
-                    block.append(pad + " | ".join(row))
+                    block.append(pad + "| " + " | ".join(row))
                 block.append(pad + "|===")
             after = []
         elif t == "column_list":
@@ -193,10 +178,10 @@ def blocks_asciidoc(blocks, r, depth=0):
         elif t == "child_page":
             s = b.sub
             if s:
-                block = [pad + f"Link:{s.title}[{s.title}]", ""]
+                block = [pad + f"== {escape_asciidoc(s.title)}", ""]
                 block.extend(_trim(blocks_asciidoc(s.blocks, r, depth)))
             else:
-                block = [pad + f"Link:{b.title}[{b.title}]"]
+                block = [pad + f"link:{b.title}[{escape_asciidoc(b.title)}]"]
             after = []
         elif t == "child_database":
             block = [pad + f".Database: {b.title}"]
@@ -239,7 +224,7 @@ def wrap_asciidoc(title: str, content: str, cfg: dict, frontmatter: str = "") ->
             pass  # Fall back to default structure
 
     # Default structure
-    title_line = f"={title}"
+    title_line = f"= {title}"
 
     result = f"{title_line}\n"
     if frontmatter:
@@ -264,7 +249,7 @@ def build_asciidoc(title: str, rows: list, tree, r: R, cfg: dict) -> str:
     # Build front matter
     frontmatter_parts = []
     for k, v in rows:
-        frontmatter_parts.append(f"{k}: {escape_asciidoc(v)}")
+        frontmatter_parts.append(f":{k}: {escape_asciidoc(v)}")
     frontmatter = "\n".join(frontmatter_parts) if frontmatter_parts else ""
 
     # Build body

@@ -506,46 +506,203 @@ def pdf_kwargs(cfg, path):
     return kw
 
 
+def _find_system_browser():
+    """Locate an already-installed Chromium-based browser (Edge or Chrome) on Windows/macOS/Linux."""
+    import shutil
+
+    candidates = [
+        shutil.which("msedge"),
+        shutil.which("chrome"),
+        shutil.which("google-chrome"),
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
+def _render_with_system_browser(browser_path, html_path, pdf_path, cfg):
+    """Print HTML to PDF using the user's installed Edge/Chrome in headless mode."""
+    import pathlib
+    import shutil
+    import subprocess
+    import tempfile
+
+    with open(html_path, "r", encoding="utf-8") as f:
+        html_content = f.read()
+
+    paper = str(cfg.get("page_size") or cfg.get("paper_size") or "A4")
+    if cfg.get("booklet_mode", False):
+        paper = "A5"
+    orient = "landscape" if str(cfg.get("orientation", "")).lower() == "landscape" else "portrait"
+    margin_mm = float(cfg.get("margin_mm", 14) or 14)
+    page_css = f"@page {{ size: {paper} {orient}; margin: {margin_mm}mm; }}"
+
+    if "</head>" in html_content.lower():
+        html_content = re.sub(r"(</head>)", rf"<style>{page_css}</style>\1", html_content, count=1, flags=re.I)
+    else:
+        html_content = f"<style>{page_css}</style>{html_content}"
+
+    tmp_dir = tempfile.mkdtemp(prefix="pageout_browser_")
+    try:
+        temp_html = os.path.join(tmp_dir, "page.html")
+        profile_dir = os.path.join(tmp_dir, "profile")
+        with open(temp_html, "w", encoding="utf-8") as f:
+            f.write(html_content)
+
+        file_uri = pathlib.Path(temp_html).resolve().as_uri()
+        cmd = [
+            browser_path,
+            "--headless",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            f"--user-data-dir={profile_dir}",
+            "--no-pdf-header-footer",
+            f"--print-to-pdf={os.path.abspath(pdf_path)}",
+            file_uri,
+        ]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+        return os.path.isfile(pdf_path) and os.path.getsize(pdf_path) > 0
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def render_html_to_pdf(html_path, pdf_path, cfg):
-    """Convert an HTML file to PDF using PyMuPDF (fitz).
+    """Convert an HTML file to PDF using the user's installed browser, falling back to PyMuPDF."""
+    out_dir = os.path.dirname(pdf_path)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+
+    browser = _find_system_browser()
+    if browser:
+        try:
+            if _render_with_system_browser(browser, html_path, pdf_path, cfg):
+                return True
+        except Exception:
+            pass
+
+    return _render_html_to_pdf_pymupdf(html_path, pdf_path, cfg)
+
+
+def _render_html_to_pdf_pymupdf(html_path, pdf_path, cfg):
+    """Convert an HTML file to PDF using PyMuPDF (fitz.Story).
 
     Args:
         html_path: Path to the HTML file to convert
         pdf_path: Output path for the PDF file
         cfg: Configuration dict with PDF settings
     """
+    import base64
+    import urllib.parse
+    import urllib.request
+    import fitz
+
+    css = _build_pdf_css(cfg)
+
+    with open(html_path, "r", encoding="utf-8") as f:
+        html_content = f.read()
+
+    # Strip remote stylesheets/scripts and huge inline font data-URIs that MuPDF cannot load
+    html_content = re.sub(r"<script\b[^>]*>.*?</script>", "", html_content, flags=re.I | re.S)
+    html_content = re.sub(r'<link\b[^>]*href=["\']https?://[^"\']*["\'][^>]*>', "", html_content, flags=re.I)
+    html_content = re.sub(r"@font-face\s*\{[^}]*data:[^}]*\}", "", html_content, flags=re.I | re.S)
+
+    archive = fitz.Archive()
+    img_idx = [0]
+
+    def _add_image_bytes(raw_bytes):
+        idx = img_idx[0]
+        img_idx[0] += 1
+        if raw_bytes.startswith(b"\xff\xd8\xff"):
+            name = f"img_{idx}.jpg"
+            archive.add(raw_bytes, name)
+            return name
+        if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            name = f"img_{idx}.png"
+            archive.add(raw_bytes, name)
+            return name
+        try:
+            pix = fitz.Pixmap(raw_bytes)
+            if pix.colorspace and pix.colorspace.n > 3 and not pix.alpha:
+                pix = fitz.Pixmap(fitz.csRGB, pix)
+            name = f"img_{idx}.png"
+            archive.add(pix.tobytes("png"), name)
+            return name
+        except Exception:
+            name = f"img_{idx}.bin"
+            archive.add(raw_bytes, name)
+            return name
+    def _rewrite_img_src(match):
+        prefix, src, suffix = match.group(1), _html.unescape(match.group(2)).strip(), match.group(3)
+        try:
+            if src.startswith("data:"):
+                header, _, b64 = src.partition(",")
+                if ";base64" in header and b64:
+                    raw = base64.b64decode(b64)
+                    return f"{prefix}{_add_image_bytes(raw)}{suffix}"
+            elif src.startswith("file://"):
+                local_path = urllib.request.url2pathname(urllib.parse.urlparse(src).path)
+                if os.path.isfile(local_path):
+                    with open(local_path, "rb") as img_f:
+                        return f"{prefix}{_add_image_bytes(img_f.read())}{suffix}"
+            elif src.startswith(("http://", "https://")):
+                req = urllib.request.Request(src, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return f"{prefix}{_add_image_bytes(resp.read())}{suffix}"
+            elif os.path.isfile(src):
+                with open(src, "rb") as img_f:
+                    return f"{prefix}{_add_image_bytes(img_f.read())}{suffix}"
+        except Exception:
+            pass
+        return match.group(0)
+
+    html_content = re.sub(
+        r'(<img\b[^>]*?\bsrc=["\'])([^"\']+)(["\'][^>]*>)',
+        _rewrite_img_src,
+        html_content,
+        flags=re.I,
+    )
+
+    if "<head>" in html_content.lower():
+        full_html = re.sub(r"(<head[^>]*>)", rf"\1<style>{css}</style>", html_content, count=1, flags=re.I)
+    else:
+        full_html = f"<style>{css}</style>{html_content}"
+
+    out_dir = os.path.dirname(pdf_path)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+
+    paper = str(cfg.get("page_size") or cfg.get("paper_size") or "A4").lower()
+    if cfg.get("booklet_mode", False):
+        paper = "a5"
     try:
-        import fitz
-
-        # Build the CSS and header
-        css = _build_pdf_css(cfg)
-        web_fonts = _web_font_links(cfg)
-        katex = cfg.get("render_math", True) and (_katex_bundle() or KATEX_HEAD)
-
-        # Open HTML and convert to PDF using PyMuPDF's HTML to PDF feature
-        with open(html_path, "r", encoding="utf-8") as f:
-            html_content = f.read()
-
-        # Prepend CSS and web fonts to the HTML content
-        full_html = f"<style>{css}</style>{web_fonts}{katex}{html_content}"
-
-        # Create a new PDF document from HTML using PyMuPDF's HTML renderer
-        # PyMuPDF 1.24.0+ supports loading HTML files directly
-        doc = fitz.open()
-        page = doc.new_page()
-
-        # Use PyMuPDF's HTML rendering capability
-        # The html parameter in page.insert_html() converts HTML to PDF
-        page.insert_html(
-            0,  # page index
-            full_html,
-            fontsize=cfg.get("base_font_size", 16),
-            fontname=cfg.get("font_family", "Sans-serif"),
-        )
-
-        doc.save(pdf_path)
-        doc.close()
-        return True
+        mediabox = fitz.paper_rect(paper)
     except Exception:
-        # If PyMuPDF HTML to PDF fails, log the error but don't crash
-        return False
+        mediabox = fitz.paper_rect("a4")
+
+    if str(cfg.get("orientation", "")).lower() == "landscape":
+        mediabox = fitz.Rect(0, 0, mediabox.height, mediabox.width)
+
+    margin_mm = float(cfg.get("margin_mm", 14) or 14)
+    margin_pt = margin_mm * 72.0 / 25.4
+    where = mediabox + (margin_pt, margin_pt, -margin_pt, -margin_pt)
+
+    story = fitz.Story(html=full_html, archive=archive)
+    writer = fitz.DocumentWriter(pdf_path)
+    try:
+        more = 1
+        while more:
+            dev = writer.begin_page(mediabox)
+            more, _ = story.place(where)
+            story.draw(dev, None)
+            writer.end_page()
+    finally:
+        writer.close()
+    return True

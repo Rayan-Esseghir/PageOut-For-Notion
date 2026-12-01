@@ -33,7 +33,7 @@ def build_docx(title, icon_text, rows, tree, r, path, cfg):
     # Title separator
     if cfg.get("title_separator"):
         p = doc.add_paragraph()
-        p.add_run("─" * 40).font.color.rgb = RGBColor(0xE3, 0xE2, 0xE0)
+        p.add_run("â”€" * 40).font.color.rgb = RGBColor(0xE3, 0xE2, 0xE0)
 
     # Properties
     prop_layout = cfg.get("prop_layout", "Notion Table")
@@ -45,7 +45,8 @@ def build_docx(title, icon_text, rows, tree, r, path, cfg):
                 cells = tb.add_row().cells
                 cells[0].text = k
                 cells[1].text = v
-                cells[0].paragraphs[0].runs[0].font.color.rgb = RGBColor(0x78, 0x77, 0x74)
+                if cells[0].paragraphs[0].runs:
+                    cells[0].paragraphs[0].runs[0].font.color.rgb = RGBColor(0x78, 0x77, 0x74)
         elif prop_layout == "Inline Pills":
             p = doc.add_paragraph()
             for i, (k, v) in enumerate(rows):
@@ -131,7 +132,7 @@ def build_docx(title, icon_text, rows, tree, r, path, cfg):
                 p = doc.add_paragraph(style="List Number" if lvl == 1 else f"List Number {lvl}")
                 runs(p, b.text)
             elif t == "todo":
-                p = doc.add_paragraph("☑ " if b.checked else "☐ ")
+                p = doc.add_paragraph("â˜‘ " if b.checked else "â˜ ")
                 runs(p, b.text)
                 do_indent(p, depth)
             elif t in ("quote", "callout"):
@@ -151,7 +152,7 @@ def build_docx(title, icon_text, rows, tree, r, path, cfg):
                 run.font.name = "Consolas"
                 do_indent(p, depth)
             elif t == "divider":
-                doc.add_paragraph("─" * 20)
+                doc.add_paragraph("â”€" * 20)
             elif t == "equation":
                 doc.add_paragraph(b.expression)
             elif t == "image":
@@ -188,7 +189,7 @@ def build_docx(title, icon_text, rows, tree, r, path, cfg):
                     p.add_run(b.url)
             elif t == "media":
                 m = b.media
-                doc.add_paragraph("📎 " + (plain_text(m.caption) or m.name or m.url))
+                doc.add_paragraph("ðŸ“Ž " + (plain_text(m.caption) or m.name or m.url))
             elif t == "table":
                 if b.rows:
                     width = max(len(x) for x in b.rows)
@@ -208,12 +209,12 @@ def build_docx(title, icon_text, rows, tree, r, path, cfg):
             elif t == "child_page":
                 s = b.sub
                 if s:
-                    doc.add_heading("📄 " + s.title, level=2)
+                    doc.add_heading("ðŸ“„ " + s.title, level=2)
                     add(s.blocks, depth)
                 else:
-                    doc.add_paragraph("📄 " + b.title)
+                    doc.add_paragraph("ðŸ“„ " + b.title)
             elif t == "child_database":
-                doc.add_paragraph("🗂 " + b.title + " (database)")
+                doc.add_paragraph("ðŸ—‚ " + b.title + " (database)")
             elif t == "text":
                 p = doc.add_paragraph()
                 runs(p, b.text)

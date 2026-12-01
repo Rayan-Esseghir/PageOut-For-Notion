@@ -365,7 +365,7 @@ class Exporter:
         handling = c["img_handling"]
         engine_api = c["engine"] == "api"
         save_files = c["fmt_images"] or handling == IMG_MODES[1] or (handling == IMG_MODES[0] and c["fmt_md"])
-        embed_pdf = c["fmt_pdf"] and engine_api and handling == IMG_MODES[0]
+        embed_pdf = c["fmt_pdf"] and handling != IMG_MODES[2]
         need_bytes = save_files or c["fmt_docx"] or embed_pdf or (handling == IMG_MODES[0] and c["fmt_html"])
         if not need_bytes:
             return
@@ -543,6 +543,7 @@ class Exporter:
             self._clean_pdf(path)
         except Exception as e:
             self.log(f"  PDF generation error: {e}")
+            raise
         finally:
             if os.path.exists(hp):
                 os.remove(hp)
@@ -695,7 +696,7 @@ class Exporter:
         if not c["save_dir"].strip():
             raise Exception("Choose an output folder.")
         doc_formats = [f for f in formats if f != "pdf"]
-        need_tree = bool(doc_formats) or c["fmt_images"] or c["sub_mode"] != SUB_MODES[0]
+        need_tree = bool(formats) or c["fmt_images"] or c["sub_mode"] != SUB_MODES[0]
         inline = c["sub_mode"] == SUB_MODES[1]
 
         # Initialize timing
@@ -732,7 +733,7 @@ class Exporter:
         )
 
         workers = max(1, min(8, int(c.get("workers", 4))))
-        set_api_concurrency(min(3, workers))
+        set_api_concurrency(min(4, workers))
         prefetch_pool = ThreadPoolExecutor(max_workers=workers) if need_tree else None
         futs, window = {}, workers * 2
 
