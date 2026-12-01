@@ -20,9 +20,7 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements-dev.txt
       - name: Lint
-        run: |
-          ruff check pageout tests tools
-          ruff format --check pageout tests tools
+        run: ruff check pageout tests tools && ruff format --check pageout tests tools
       - name: Types (core)
         run: mypy
       - name: Tests (Linux headless X11, no browser needed)

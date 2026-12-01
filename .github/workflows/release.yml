@@ -41,7 +41,7 @@ jobs:
           cat dist/SHA256SUMS.txt
       - name: Release notes from CHANGELOG
         run: |
-          tag="${{ github.ref_name }}".lstrip("v")
+          tag="${GITHUB_REF_NAME#v}"
           text=$(cat CHANGELOG.md)
           # Extract section for this tag
           echo "$text" | awk -v tag="## \\[$tag\\]" '
