@@ -754,7 +754,7 @@ class Exporter:
                         self.log(f"{len(skip)} page(s) unchanged, will be skipped (use Force to re-export).")
         self.log(
             f"Exporting {total} page(s) to: "
-            + ", ".join(FORMAT_LABELS[f] for f in formats + (["images"] if c["fmt_images"] else []))
+            + ", ".join(FORMAT_LABELS[f] for f in dict.fromkeys(formats + (["images"] if c["fmt_images"] else [])))
         )
 
         workers = max(1, min(8, int(c.get("workers", 4))))
