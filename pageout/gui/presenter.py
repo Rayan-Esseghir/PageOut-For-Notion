@@ -6,12 +6,12 @@ Implements the Model-View-Presenter pattern:
 - Model = core pipeline and config logic
 """
 
-from datetime import datetime
 import json
 import os
 import subprocess
 import sys
 import tkinter as tk
+from datetime import datetime
 from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 from typing import Any, Dict, Optional, Tuple
 
@@ -396,9 +396,9 @@ class Presenter:
             style="Accent.TButton",
             command=lambda: self._show_add_schedule_dialog(dialog),
         ).pack(side="left", padx=(0, 6))
-        ttk.Button(
-            toolbar, text=_("schedule_refresh"), style="App.TButton", command=self._refresh_schedule_tree
-        ).pack(side="left")
+        ttk.Button(toolbar, text=_("schedule_refresh"), style="App.TButton", command=self._refresh_schedule_tree).pack(
+            side="left"
+        )
 
         tree_frame = ttk.Frame(dialog)
         tree_frame.pack(fill="both", expand=True, padx=14, pady=4)
@@ -514,17 +514,13 @@ class Presenter:
         ttk.Entry(form, textvariable=name_var).pack(fill="x", pady=(0, 6))
 
         ttk.Label(form, text=_("schedule_source_label")).pack(anchor="w", pady=(6, 2))
-        source_var = tk.StringVar(
-            value=edit_task.source if edit_task else self.app.V["database"].get()
-        )
+        source_var = tk.StringVar(value=edit_task.source if edit_task else self.app.V["database"].get())
         ttk.Entry(form, textvariable=source_var).pack(fill="x", pady=(0, 6))
 
         ttk.Label(form, text=_("schedule_output_label")).pack(anchor="w", pady=(6, 2))
         out_row = ttk.Frame(form)
         out_row.pack(fill="x", pady=(0, 6))
-        output_var = tk.StringVar(
-            value=edit_task.output_dir if edit_task else self.app.V["save_dir"].get()
-        )
+        output_var = tk.StringVar(value=edit_task.output_dir if edit_task else self.app.V["save_dir"].get())
         ttk.Entry(out_row, textvariable=output_var).pack(side="left", fill="x", expand=True)
         ttk.Button(
             out_row, text="Browse…", style="App.TButton", command=lambda: self._browse_schedule_output(output_var)
@@ -679,18 +675,18 @@ class Presenter:
             style="Accent.TButton",
             command=lambda: [self.add_to_queue(), self.refresh_queue_display(dialog)],
         ).pack(side="left", padx=(0, 6))
-        ttk.Button(
-            toolbar, text="Pause", style="App.TButton", command=lambda: self._queue_pause_selected(dialog)
-        ).pack(side="left", padx=(0, 4))
+        ttk.Button(toolbar, text="Pause", style="App.TButton", command=lambda: self._queue_pause_selected(dialog)).pack(
+            side="left", padx=(0, 4)
+        )
         ttk.Button(
             toolbar, text="Resume", style="App.TButton", command=lambda: self._queue_resume_selected(dialog)
         ).pack(side="left", padx=(0, 4))
         ttk.Button(
             toolbar, text="Cancel", style="App.TButton", command=lambda: self._queue_cancel_selected(dialog)
         ).pack(side="left", padx=(0, 4))
-        ttk.Button(
-            toolbar, text="Retry", style="App.TButton", command=lambda: self._queue_retry_selected(dialog)
-        ).pack(side="left", padx=(0, 4))
+        ttk.Button(toolbar, text="Retry", style="App.TButton", command=lambda: self._queue_retry_selected(dialog)).pack(
+            side="left", padx=(0, 4)
+        )
         ttk.Button(
             toolbar, text="Remove", style="App.TButton", command=lambda: self._queue_remove_selected(dialog)
         ).pack(side="left", padx=(0, 4))
@@ -965,9 +961,7 @@ class Presenter:
             "",
         ]
 
-        total_ms = sum(
-            data.get(k, {}).get("total_ms", 0) for k in ("notion_api", "images", "pdf", "merge", "other")
-        )
+        total_ms = sum(data.get(k, {}).get("total_ms", 0) for k in ("notion_api", "images", "pdf", "merge", "other"))
         api_wait = data.get("api_wait_ms", 0)
 
         lines.append(f"{_('timing_report_total', 'Total Time:')} {total_ms:.0f} ms ({total_ms / 1000:.2f} s)")
@@ -1792,7 +1786,9 @@ class Presenter:
         ]
 
         for i, (name, key, desc) in enumerate(shortcuts):
-            ttk.Label(grid, text=key, font=("Consolas", 9, "bold")).grid(row=i, column=0, sticky="w", padx=(0, 12), pady=3)
+            ttk.Label(grid, text=key, font=("Consolas", 9, "bold")).grid(
+                row=i, column=0, sticky="w", padx=(0, 12), pady=3
+            )
             ttk.Label(grid, text=name, font=("", 9, "bold")).grid(row=i, column=1, sticky="w", padx=(0, 12), pady=3)
             ttk.Label(grid, text=desc, style="Hint.TLabel").grid(row=i, column=2, sticky="w", pady=3)
 

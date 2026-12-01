@@ -128,7 +128,7 @@ def test_blocks_rst_heading(mock_r):
         Block(kind="paragraph", text=spans({"text": "Content"})),
     ]
     result = blocks_rst(blocks, mock_r)
-    assert "Test Heading" in result
+    assert any("Test Heading" in line for line in result)
 
 
 def test_blocks_rst_list(mock_r):
@@ -201,7 +201,7 @@ def test_blocks_asciidoc_heading(mock_r):
         Block(kind="paragraph", text=spans({"text": "Content"})),
     ]
     result = blocks_asciidoc(blocks, mock_r)
-    assert "Test Heading" in result
+    assert any("Test Heading" in item for item in result)
 
 
 def test_build_asciidoc_empty():

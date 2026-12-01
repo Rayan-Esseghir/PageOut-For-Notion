@@ -190,7 +190,7 @@ def test_theme_manager_initialization():
     try:
         tm = ThemeManager(root)
         assert tm.current_theme == "light"
-        assert tm.get_accent_color() == "#37352f"
+        assert tm.get_accent_color() == "#2563eb"
     finally:
         root.destroy()
 

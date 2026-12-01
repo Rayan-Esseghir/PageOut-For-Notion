@@ -36,7 +36,7 @@ SORT_BUILTIN = ["Date", "Title", "Created", "Last edited", "Database order"]
 SOURCE_TYPES = ["Auto-detect", "Database", "Single page"]
 
 
-ENGINES = []
+ENGINES: list[str] = []
 
 
 SUB_MODES = ["Skip", "Inline in parent", "Separate files"]

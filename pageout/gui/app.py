@@ -59,14 +59,15 @@ from pageout.core.sources import get_recent_sources
 from pageout.gui.i18n import _
 from pageout.gui.shell import create_shell
 from pageout.gui.theme import ThemeManager
-from pageout.gui.widgets import ensure_scrollable_container, polish_gui_tree
 from pageout.gui.widgets import (
-    install_global_wheel_scroll,
     _GENERIC_FONT_ALIAS,
     CheckList,
     FontPicker,
     ScrollFrame,  # noqa: F401
     create_tool_tip,
+    ensure_scrollable_container,
+    install_global_wheel_scroll,
+    polish_gui_tree,
 )
 from pageout.renderers.html import _HEX_RE
 from pageout.sources.notion_api import load_property_names, page_fields
@@ -937,7 +938,6 @@ class App:
     def build_formats_page(self, parent):
         """Build the Formats page."""
         parent = ensure_scrollable_container(parent)
-        V = self.V
         g = self.group(parent, _("export_as"))
         ff = ttk.Frame(g)
         for col in range(4):
@@ -1217,9 +1217,7 @@ class App:
             style="App.TButton",
             command=lambda: self.presenter.show_add_source_dialog() if self.presenter else None,
         ).pack(side="left")
-        self.field(
-            g, _("saved_sources"), sr, "Add, edit, or delete saved database sources with their export settings."
-        )
+        self.field(g, _("saved_sources"), sr, "Add, edit, or delete saved database sources with their export settings.")
 
     def run(self):
         install_global_wheel_scroll(self.root)

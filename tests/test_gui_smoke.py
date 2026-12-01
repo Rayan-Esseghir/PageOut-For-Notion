@@ -42,8 +42,8 @@ def test_gui_smoke_all_pages():
 
         # Verify all tabs were created
         # Check that the notebook (if exists) has tabs
-        if hasattr(app, 'notebook') and app.notebook:
-            assert app.notebook.index('end') > 0, "Notebook should have tabs"
+        if hasattr(app, "notebook") and app.notebook:
+            assert app.notebook.index("end") > 0, "Notebook should have tabs"
 
         # Verify no exceptions occurred by checking widgets exist
         assert root.winfo_exists(), "Root window should exist"
@@ -52,7 +52,7 @@ def test_gui_smoke_all_pages():
         # Re-raise any exception to fail the test
         pytest.fail(f"GUI construction failed with exception: {e}\n{type(e).__name__}")
     finally:
-        if 'root' in locals():
+        if "root" in locals():
             root.destroy()
 
 

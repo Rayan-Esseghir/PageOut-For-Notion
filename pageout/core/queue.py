@@ -1,4 +1,5 @@
 import traceback
+
 """Export Queue: manage background export jobs with persistence."""
 
 import json
@@ -6,7 +7,7 @@ import os
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -33,7 +34,7 @@ class JobPriority(Enum):
 @dataclass
 class ExportJob:
     def __lt__(self, other):
-        return getattr(self, 'id', '') < getattr(other, 'id', '')
+        return getattr(self, "id", "") < getattr(other, "id", "")
 
     """A single export job in the queue."""
 

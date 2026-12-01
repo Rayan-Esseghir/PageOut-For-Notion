@@ -602,6 +602,7 @@ def _render_html_to_pdf_pymupdf(html_path, pdf_path, cfg):
     import base64
     import urllib.parse
     import urllib.request
+
     import fitz
 
     css = _build_pdf_css(cfg)
@@ -639,6 +640,7 @@ def _render_html_to_pdf_pymupdf(html_path, pdf_path, cfg):
             name = f"img_{idx}.bin"
             archive.add(raw_bytes, name)
             return name
+
     def _rewrite_img_src(match):
         prefix, src, suffix = match.group(1), _html.unescape(match.group(2)).strip(), match.group(3)
         try:

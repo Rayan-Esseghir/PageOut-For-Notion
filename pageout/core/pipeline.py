@@ -363,7 +363,6 @@ class Exporter:
     def prepare_images(self, it):
         c = self.cfg
         handling = c["img_handling"]
-        engine_api = c["engine"] == "api"
         save_files = c["fmt_images"] or handling == IMG_MODES[1] or (handling == IMG_MODES[0] and c["fmt_md"])
         embed_pdf = c["fmt_pdf"] and handling != IMG_MODES[2]
         need_bytes = save_files or c["fmt_docx"] or embed_pdf or (handling == IMG_MODES[0] and c["fmt_html"])
@@ -695,7 +694,6 @@ class Exporter:
             raise Exception("Pick at least one export format.")
         if not c["save_dir"].strip():
             raise Exception("Choose an output folder.")
-        doc_formats = [f for f in formats if f != "pdf"]
         need_tree = bool(formats) or c["fmt_images"] or c["sub_mode"] != SUB_MODES[0]
         inline = c["sub_mode"] == SUB_MODES[1]
 

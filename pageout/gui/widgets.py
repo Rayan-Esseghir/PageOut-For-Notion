@@ -16,6 +16,7 @@ from pageout.gui.theme import FONT_CATEGORY, GOOGLE_FONTS
 try:
     from pageout.gui.i18n import get_string as _
 except Exception:
+
     def _(key: str) -> str:
         return key
 
@@ -317,9 +318,7 @@ class FontPicker(tk.Toplevel):
         bt = ttk.Frame(self)
         bt.pack(fill="x", padx=14, pady=(6, 12))
         ttk.Button(bt, text=_("use_this_font"), style="Accent.TButton", command=self.use).pack(side="right")
-        ttk.Button(bt, text=_("cancel_font"), style="App.TButton", command=self.destroy).pack(
-            side="right", padx=(0, 6)
-        )
+        ttk.Button(bt, text=_("cancel_font"), style="App.TButton", command=self.destroy).pack(side="right", padx=(0, 6))
 
     def _update_preview_size(self):
         fam = self.family_for(self.chosen) if self.chosen else None

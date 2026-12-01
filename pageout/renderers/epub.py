@@ -3,11 +3,34 @@ from typing import Any
 """EPUB renderer (reads IR only)."""
 
 import uuid
-from pathlib import Path
 
 from pageout.core.ir import plain_text
 from pageout.renderers.base import R
 from pageout.renderers.html import blocks_html, esc
+
+_EPUB_CSS = """
+@charset "UTF-8";
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0 1.5cm; }
+h1, h2, h3 { color: #37352f; }
+h1 { border-bottom: 2px solid #37352f; padding-bottom: 0.3em; }
+h2 { border-bottom: 1px solid #d1d5db; padding-bottom: 0.2em; }
+p { margin: 0.8em 0; }
+code { background: #f4f4f4; padding: 0.2em 0.4em; border-radius: 3px; font-family: Consolas, monospace; }
+pre { background: #f4f4f4; padding: 1em; border-radius: 5px; overflow-x: auto; }
+"""
+
+_EPUB_PAGE_TEMPLATE = """<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>{title}</title>
+    <link rel="stylesheet" type="text/css" href="style/nav.css" />
+</head>
+<body>
+{body}
+</body>
+</html>
+"""
 
 
 def build_epub(title: str, icon_text: str, rows: list, tree, r: R, path: str, cfg: dict) -> None:
@@ -87,6 +110,8 @@ def build_epub(title: str, icon_text: str, rows: list, tree, r: R, path: str, cf
     book.spine = ["nav", toc_page, main_item] + chapters
 
     epub.write_epub(path, book, {})
+
+
 def _page_icon_html(icon_text: str, cfg: dict) -> str:
     """Return HTML for page icon."""
     mode = cfg.get("icon_mode", "Show page icon")
