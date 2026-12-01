@@ -27,3 +27,7 @@ tree.txt
 
 _gui_backups/
 *.bak
+
+create_icon.py
+*.tmp
+*.orig
