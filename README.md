@@ -7,7 +7,7 @@
 
 **Export your beautiful Notion pages to PDF, HTML, Markdown, Word, EPUB, reStructuredText, AsciiDoc, and more** — with full control over styling, images, and formatting. Available as a desktop app **or** command-line tool.
 
-> **Version 1.0.0-rc.4 (Release Candidate)** — terminal-first distribution, lighter footprint, optional extras.
+> **Version 1.0.0-release1 (Release Candidate)** — terminal-first distribution, lighter footprint, optional extras.
 
 ---
 
@@ -225,7 +225,7 @@ defaults < ~/.notion_pdf_exporter/config.json < pageout.yaml < command flags
 
 ---
 
-## What's New in 1.0.0-rc.4
+## What's New in 1.0.0-release1
 
 Check out [CHANGELOG.md](CHANGELOG.md) for a complete list of changes:
 - Terminal-first distribution: `pip install pageout`, `pipx install pageout`, one-line Windows installer

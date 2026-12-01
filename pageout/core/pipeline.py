@@ -706,7 +706,32 @@ class Exporter:
         if documents is not None:
             items = self.plan_documents(documents)
         else:
-            roots = selected_roots or self.fetch_roots()
+            if selected_roots:
+                if any(isinstance(r, str) for r in selected_roots):
+                    fetched_map = {}
+                    try:
+                        for p in self.fetch_roots():
+                            if isinstance(p, dict) and p.get("id"):
+                                pid = p["id"]
+                                fetched_map[pid] = p
+                                fetched_map[pid.replace("-", "")] = p
+                    except Exception:
+                        pass
+                    resolved_roots = []
+                    for r in selected_roots:
+                        if isinstance(r, dict):
+                            resolved_roots.append(r)
+                        elif isinstance(r, str):
+                            hit = fetched_map.get(r) or fetched_map.get(r.replace("-", ""))
+                            if hit is not None:
+                                resolved_roots.append(hit)
+                            else:
+                                resolved_roots.extend(resolve_roots(self.notion, r, "page"))
+                    roots = resolved_roots
+                else:
+                    roots = list(selected_roots)
+            else:
+                roots = self.fetch_roots()
             if not roots:
                 raise Exception("No pages matched.")
             items = self.plan(roots)

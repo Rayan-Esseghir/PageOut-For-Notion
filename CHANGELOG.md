@@ -1,15 +1,15 @@
 # Changelog
 
-## [1.0.0-rc.4]
+## [1.0.0-release1]
 
 ### Removed
-- Version bump from rc.2 to rc.4
+- Version bump from rc.2 to release1
 
 ### Fixed
 - None
 
 ### Changed
-- Updated version to 1.0.0-rc.4
+- Updated version to 1.0.0-release1
 
 ## [1.0.0-rc.3]
 

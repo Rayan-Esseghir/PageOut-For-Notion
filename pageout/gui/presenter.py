@@ -1,28 +1,34 @@
 """Presenter/Controller module for the PageOut GUI.
 
-This module implements the Model-View-Presenter pattern, where:
-- View = the tkinter widgets (app.py)
+Implements the Model-View-Presenter pattern:
+- View = tkinter widgets (app.py)
 - Presenter = this module (presenter.py)
-- Model = the core pipeline and config logic
-
-The presenter handles:
-- User input validation
-- Binding UI events to pipeline operations
-- State management between tabs
-- Error handling and user feedback
-- Menu bar actions
-- Keyboard shortcuts
-- Window state persistence
+- Model = core pipeline and config logic
 """
 
+from datetime import datetime
 import json
 import os
+import subprocess
+import sys
 import tkinter as tk
-from tkinter import colorchooser, filedialog, messagebox, ttk
+from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 from typing import Any, Dict, Optional, Tuple
 
-from pageout.core.config import APP_NAME, APP_STAGE, APP_VERSION, CONFIG_DIR, DEFAULTS, load_config, save_config
+from notion_client import Client
+
+from pageout.core.config import (
+    APP_NAME,
+    APP_STAGE,
+    APP_VERSION,
+    CONFIG_DIR,
+    DEFAULTS,
+    SORT_BUILTIN,
+    load_config,
+    save_config,
+)
 from pageout.core.diagnostics import run_diagnostics
+from pageout.core.naming import build_name
 from pageout.core.pipeline import Exporter
 from pageout.core.profiles import (
     delete_profile,
@@ -52,6 +58,8 @@ from pageout.core.sources import (
     toggle_pin,
 )
 from pageout.gui.i18n import EN, _
+from pageout.gui.widgets import ToolTip
+from pageout.sources.notion_api import load_property_names, page_fields
 
 
 class Presenter:
@@ -59,79 +67,100 @@ class Presenter:
 
     def __init__(self, root, app_ui):
         self.root = root
-        self.app = app_ui  # Reference to the App class
+        self.app = app_ui
         self.cfg = {}
         self.timing_report = None
         self._unsaved_changes = False
         self._last_config_save = None
         self._window_geometry = None
+        self._diagnostics_results = None
 
-        # Export queue
         self.export_queue = ExportQueue(
             progress_callback=self._on_queue_progress,
             log_callback=self._on_queue_log,
             completion_callback=self._on_queue_complete,
         )
 
-        # Bind config changes to track unsaved changes
         self._bind_config_traces()
-
-        # Load window geometry if available
         self._load_window_geometry()
-
-        # Start queue processor
         self.export_queue.start_processing(max_workers=1)
 
+    # ---- shared dialog helpers for consistent UI ----
+    def _create_dialog(self, title: str, size: Optional[str] = None, resizable: bool = True) -> tk.Toplevel:
+        """Create a consistently styled modal dialog centered over the main window."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title(title)
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.resizable(resizable, resizable)
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
+        if size:
+            dialog.geometry(size)
+        return dialog
+
+    def _center_dialog(self, dialog: tk.Toplevel):
+        """Center a Toplevel window over the parent root window."""
+        dialog.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog.winfo_width()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dialog.winfo_height()) // 2
+        dialog.geometry(f"+{max(20, x)}+{max(20, y)}")
+
+    def _dialog_checkbox(self, parent, text: str, variable: tk.Variable, command=None) -> ttk.Checkbutton:
+        """Create a checkbox matching the main window's unified App.TCheckbutton style."""
+        if hasattr(self.app, "check"):
+            return self.app.check(parent, text=text, variable=variable, command=command)
+        kw = {"command": command} if command is not None else {}
+        return ttk.Checkbutton(parent, text=text, variable=variable, style="App.TCheckbutton", cursor="hand2", **kw)
+
+    def _dialog_buttons(self, parent, buttons: list) -> ttk.Frame:
+        """Create a uniform bottom action bar: [(label, callback, is_primary), ...]."""
+        bar = ttk.Frame(parent)
+        bar.pack(side="bottom", fill="x", padx=14, pady=(6, 12))
+        for label, cmd, is_primary in reversed(buttons):
+            style = "Accent.TButton" if is_primary else "App.TButton"
+            ttk.Button(bar, text=label, style=style, command=cmd).pack(side="right", padx=(6, 0))
+        return bar
+
+    # ---- config tracking & persistence ----
     def _bind_config_traces(self):
-        """Bind traces to all config variables to track changes."""
         for key in DEFAULTS:
             if key in self.app.V:
                 self.app.V[key].trace_add(
                     "write",
-                    lambda name, index, mode, k=key: self._on_config_changed(k),
+                    lambda _name, _index, _mode, k=key: self._on_config_changed(k),
                 )
+        if "prefs_tooltip_delay" in self.app.V:
+            self.app.V["prefs_tooltip_delay"].trace_add("write", self._update_tooltip_delays)
 
     def _on_config_changed(self, key: str):
-        """Called when a config variable changes."""
         self._unsaved_changes = True
-        # Auto-save logic - debounced to avoid excessive writes
-        if self.app.V.get("prefs_auto_save", tk.BooleanVar(value=True)).get():
-            # Cancel any pending auto-save
+        auto_save_var = self.app.V.get("prefs_auto_save")
+        if auto_save_var.get() if auto_save_var else True:
             if hasattr(self, "_auto_save_after_id"):
                 self.root.after_cancel(self._auto_save_after_id)
-            # Schedule auto-save with debounce (500ms)
             self._auto_save_after_id = self.root.after(500, self._auto_save_config)
 
     def _auto_save_config(self):
-        """Auto-save config silently (no error dialogs)."""
         try:
             c = self.app.collect()
             save_config(c)
             self._unsaved_changes = False
-            self._last_config_save = __import__("datetime").datetime.now()
+            self._last_config_save = datetime.now()
         except Exception:
-            # Silently ignore auto-save failures
             pass
 
-    def _update_tooltip_delays(self, *args):
-        """Update tooltip delays when the preference changes."""
-        delay = self.prefs_tooltip_delay.get() if hasattr(self, "prefs_tooltip_delay") else 500
-        # Update all existing tooltips in the app
+    def _update_tooltip_delays(self, *_args):
+        delay_var = self.app.V.get("prefs_tooltip_delay")
+        try:
+            delay = int(delay_var.get()) if delay_var else 500
+        except Exception:
+            delay = 500
         if hasattr(self.app, "_tooltips"):
             for tooltip in self.app._tooltips:
                 tooltip.update_delay(delay)
 
     def save_config(self, force: bool = False) -> Optional[str]:
-        """Save current config. Returns warning message or None.
-
-        Args:
-            force: If True, saves even if keyring not available and allow_plaintext is off.
-
-        Returns:
-            Warning string if secrets couldn't be saved, None on success.
-        """
         try:
-            # Collect current values from UI
             c = self.app.collect()
             return save_config(c)
         except Exception as e:
@@ -139,12 +168,8 @@ class Presenter:
             return None
 
     def reset_config_from_file(self):
-        """Reset UI config from the current config file."""
-        import json as _json
-
         try:
             self.cfg = load_config()
-            # Update all UI variables from loaded config
             for key, default in DEFAULTS.items():
                 if key in self.app.V:
                     val = self.cfg.get(key, default)
@@ -155,61 +180,53 @@ class Presenter:
                     elif isinstance(default, float):
                         self.app.V[key].set(float(val))
                     elif isinstance(default, list):
-                        # For list defaults (like 'sources'), store as JSON string
-                        if isinstance(val, list):
-                            self.app.V[key].set(_json.dumps(val))
-                        else:
-                            self.app.V[key].set(str(val))
+                        self.app.V[key].set(json.dumps(val) if isinstance(val, list) else str(val))
                     else:
                         self.app.V[key].set(str(val))
-            # Update unsaved changes tracking
             self._unsaved_changes = False
-            self._last_config_save = __import__("datetime").datetime.now()
+            self._last_config_save = datetime.now()
         except Exception:
-            # Log but don't crash
             pass
 
     def validate_basic(self, c: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
-        """Validate basic required fields.
-
-        Returns:
-            (is_valid, error_message) tuple.
-        """
-        if not c.get("token", "").strip():
-            return False, EN.get("missing_info_msg", "Enter the Notion token and a database / page ID or URL.")
-        if not c.get("database", "").strip():
+        if not c.get("token", "").strip() or not c.get("database", "").strip():
             return False, EN.get("missing_info_msg", "Enter the Notion token and a database / page ID or URL.")
         if not c.get("save_dir", "").strip():
             return False, EN.get("missing_folder_msg", "Choose an output folder on the Output tab.")
         return True, None
 
+    # ---- export & queue ----
     def start_export(self):
-        """Start the export process with validation - adds job to queue."""
+        """Validate current settings and enqueue an export job."""
         try:
             c = self.app.collect()
         except Exception:
             messagebox.showerror("Invalid value", EN.get("invalid_value_msg", "Check the numeric fields."))
             return False
 
-        if not self.validate_basic(c)[0]:
-            return False
-
-        # Check for missing folder
-        if not c["save_dir"].strip():
+        if not c.get("token", "").strip() or not c.get("database", "").strip():
             messagebox.showerror(
-                "Missing folder", EN.get("missing_folder_msg", "Choose an output folder on the Output tab.")
+                "Missing info",
+                EN.get("missing_info_msg", "Enter the Notion token and a database / page ID or URL."),
             )
             return False
 
-        # Save config (including secrets warning)
+        if not c.get("save_dir", "").strip():
+            messagebox.showerror(
+                "Missing folder",
+                EN.get("missing_folder_msg", "Choose an output folder on the Output tab."),
+            )
+            return False
+
         warn = save_config(c)
         if warn:
-            if not messagebox.askyesno("Secrets not saved", warn + "\n\nAdd to queue anyway?"):
+            if not messagebox.askyesno("Secrets not saved", warn + "\n\nQueue export anyway?"):
                 return False
 
-        # Check if pages need loading
-        self.app.props_list.selected_labels() if hasattr(self.app, "props_list") else []
-        selected = None
+        if hasattr(self.app, "props_list") and self.app.loaded_props:
+            c["_all_props"] = list(self.app.loaded_props)
+            c["_shown_props"] = self.app.props_list.selected_labels()
+
         if self.app.loaded_pages and self.app.loaded_source == c["database"].strip():
             sel = self.app.pages_list.selected_indices() if hasattr(self.app, "pages_list") else []
             if not sel:
@@ -217,115 +234,76 @@ class Presenter:
                     "No pages ticked",
                     EN.get(
                         "no_pages_selected",
-                        "Tick at least one page in tab 2, or clear the list by loading pages again.",
+                        "Tick at least one page in the Pages tab, or clear the list by loading pages again.",
                     ),
                 )
                 return False
             selected = [self.app.loaded_pages[i] for i in sel]
-            # Store selected page IDs in config
             c["_selected_page_ids"] = [p["id"] for p in selected]
-
-        # Add to queue instead of running directly
-        from datetime import datetime
 
         name = f"Export {datetime.now().strftime('%Y-%m-%d %H:%M')}"
         job_id = self.export_queue.add_job(name, c, priority=JobPriority.HIGH)
-        self.app.append_log(f"Added to queue: {name} (ID: {job_id})")
+        self.app.append_log(f"Queued: {name} (ID: {job_id})")
+        self.app.status.set(f"Queued ({job_id})")
+        self.app.cancel_btn.config(state="normal")
+        self._update_queue_status()
 
-        # Refresh queue display if open
         if hasattr(self.app, "refresh_queue_display"):
             self.app.refresh_queue_display()
 
-        messagebox.showinfo(
-            "Added to Queue",
-            f"Job '{name}' added to export queue.\nID: {job_id}\n\nOpen 'Tools > Export Queue' to monitor progress.",
-        )
         return True
 
-    def _export_done(self, res, timing_summary):
-        """Handle export completion."""
-        self.app.set_running(False)
-        count = res.total
-        skipped = res.skipped
-        text = f"Exported {count - skipped} page(s)."
-        if skipped:
-            text += f'\n{skipped} unchanged page(s) skipped (tick "Force full re-export" to redo them).'
-        if timing_summary:
-            text += f"\n\nTiming: {timing_summary}"
-        text += f"\n\n{res.out_dir}"
-
-        # Show results
-        if res.failed:
-            text += f"\n\n{len(res.failed)} problem(s):\n" + "\n".join(f"- {f}: {r}" for f, r in res.failed[:10])
-
-        messagebox.showinfo("Done", text)
-        try:
-            self.app.open_folder(res.out_dir)
-        except Exception:
-            pass
-
-    def _export_done_cancelled(self):
-        """Handle export cancellation."""
-        self.app.set_running(False)
-        self.app.append_log(EN.get("cancelled", "Cancelled. Files exported so far were kept."))
-
-    def _export_error(self, error_msg: str):
-        """Handle export error."""
-        self.app.set_running(False)
-        messagebox.showerror("Export failed", error_msg)
-
     def cancel_export(self):
-        """Cancel the current export."""
-        self.app.cancel.set()
-        self.app.append_log(EN.get("cancel", "Cancelling after the current page..."))
-
-    # === Export Queue Methods ===
+        """Cancel the currently running queued export job."""
+        running = self.export_queue.get_running_job()
+        if running:
+            self.export_queue.cancel_job(running.id)
+            self.app.append_log(f"Cancelling job {running.id} after the current page...")
+        else:
+            self.app.cancel.set()
+            self.app.append_log(EN.get("cancel", "Cancelling after the current page..."))
 
     def _on_queue_progress(self, job_id: str, progress: float, message: str):
-        """Handle progress updates from queue."""
-        job = self.export_queue.get_job(job_id)
-        if job:
-            self.root.after(0, lambda: self._update_queue_ui(job))
-            # Update queue status in main window
-            self.root.after(0, lambda: self._update_queue_status())
+        def _apply():
+            job = self.export_queue.get_job(job_id)
+            if job:
+                self._update_queue_ui(job)
+            self._update_queue_status()
+
+        self.root.after(0, _apply)
 
     def _on_queue_log(self, job_id: str, message: str):
-        """Handle log messages from queue."""
         self.root.after(0, lambda: self.app.append_log(f"[{job_id}] {message}"))
 
     def _on_queue_complete(self, job: ExportJob):
-        """Handle job completion."""
         self.root.after(0, lambda: self._handle_job_complete(job))
-        # Update queue status
-        self.root.after(0, lambda: self._update_queue_status())
+        self.root.after(0, self._update_queue_status)
 
     def _update_queue_status(self):
-        """Update the queue status display in the main window."""
+        stats = self.export_queue.get_stats()
+        running = stats.get("running", 0)
+        pending = stats.get("pending", 0)
         if hasattr(self.app, "queue_status"):
-            stats = self.export_queue.get_stats()
-            running = stats.get("running", 0)
-            pending = stats.get("pending", 0)
             if running > 0:
                 self.app.queue_status.set(f"Queue: {running} running, {pending} pending")
             elif pending > 0:
                 self.app.queue_status.set(f"Queue: {pending} pending")
             else:
                 self.app.queue_status.set("")
+        if hasattr(self.app, "cancel_btn"):
+            self.app.cancel_btn.config(state="normal" if (running > 0 or pending > 0) else "disabled")
 
     def _update_queue_ui(self, job: ExportJob):
-        """Update UI for a queue job."""
-        if hasattr(self.app, "queue_tree"):
-            # Update tree item
+        if hasattr(self.app, "queue_tree") and self.app.queue_tree.winfo_exists():
             for item in self.app.queue_tree.get_children():
                 if self.app.queue_tree.item(item, "values")[0] == job.id:
-                    status = job.status.value
                     progress_pct = int(job.progress * 100)
                     self.app.queue_tree.item(
                         item,
                         values=(
                             job.id,
                             job.name,
-                            status,
+                            job.status.value,
                             f"{progress_pct}%",
                             f"{job.current_page}/{job.total_pages}",
                             job.message[:50],
@@ -333,37 +311,34 @@ class Presenter:
                     )
                     break
 
-        # If this is the running job, update progress bar
         running = self.export_queue.get_running_job()
         if running and running.id == job.id:
-            self.app.bar.config(value=job.progress * 100)
-            self.app.status_var.set(job.message)
+            self.app.bar.config(maximum=100, value=job.progress * 100)
+            self.app.status.set(job.message or f"{int(job.progress * 100)}%")
 
     def _handle_job_complete(self, job: ExportJob):
-        """Handle job completion - show notification, update UI."""
         self._update_queue_ui(job)
 
         if job.status == JobStatus.COMPLETED:
+            self.app.bar.config(maximum=100, value=100)
+            self.app.status.set("Done")
             self.app.append_log(f"Job '{job.name}' completed: {job.message}")
             if job.result:
                 out_dir = job.result.get("out_dir", "")
                 if out_dir:
-                    try:
-                        self.app.open_folder(out_dir)
-                    except Exception:
-                        pass
+                    self.app.open_folder(out_dir)
         elif job.status == JobStatus.FAILED:
+            self.app.status.set("Failed")
             self.app.append_log(f"Job '{job.name}' failed: {job.error}")
             messagebox.showerror("Export Failed", f"Job '{job.name}' failed:\n{job.error}")
         elif job.status == JobStatus.CANCELLED:
+            self.app.status.set("Cancelled")
             self.app.append_log(f"Job '{job.name}' cancelled")
 
-        # Refresh queue display
         if hasattr(self.app, "refresh_queue_display"):
             self.app.refresh_queue_display()
 
     def add_to_queue(self, name: str = None, priority: JobPriority = JobPriority.NORMAL):
-        """Add current settings as a job to the export queue."""
         try:
             c = self.app.collect()
         except Exception:
@@ -371,23 +346,20 @@ class Presenter:
             return
 
         if not self.validate_basic(c)[0]:
+            messagebox.showerror("Missing info", self.validate_basic(c)[1])
             return
 
-        # Save config (including secrets warning)
         warn = save_config(c)
-        if warn:
-            if not messagebox.askyesno("Secrets not saved", warn + "\n\nAdd to queue anyway?"):
-                return
+        if warn and not messagebox.askyesno("Secrets not saved", warn + "\n\nAdd to queue anyway?"):
+            return
 
-        # Generate job name
         if not name:
-            from datetime import datetime
-
             name = f"Export {datetime.now().strftime('%Y-%m-%d %H:%M')}"
 
-        # Check if pages need loading
-        self.app.props_list.selected_labels() if hasattr(self.app, "props_list") else []
-        selected = None
+        if hasattr(self.app, "props_list") and self.app.loaded_props:
+            c["_all_props"] = list(self.app.loaded_props)
+            c["_shown_props"] = self.app.props_list.selected_labels()
+
         if self.app.loaded_pages and self.app.loaded_source == c["database"].strip():
             sel = self.app.pages_list.selected_indices() if hasattr(self.app, "pages_list") else []
             if not sel:
@@ -395,107 +367,108 @@ class Presenter:
                     "No pages ticked",
                     EN.get(
                         "no_pages_selected",
-                        "Tick at least one page in tab 2, or clear the list by loading pages again.",
+                        "Tick at least one page in the Pages tab, or clear the list by loading pages again.",
                     ),
                 )
                 return
             selected = [self.app.loaded_pages[i] for i in sel]
-            # Store selected page IDs in config
             c["_selected_page_ids"] = [p["id"] for p in selected]
 
-        # Add to queue
         job_id = self.export_queue.add_job(name, c, priority=priority)
         self.app.append_log(f"Added to queue: {name} (ID: {job_id})")
+        self._update_queue_status()
 
-        # Refresh queue display
         if hasattr(self.app, "refresh_queue_display"):
             self.app.refresh_queue_display()
 
         messagebox.showinfo("Added to Queue", f"Job '{name}' added to export queue.\nID: {job_id}")
 
+    # ---- schedules ----
     def show_schedule(self):
-        """Show the scheduled exports dialog."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title(_("schedule_title"))
-        dialog.geometry("800x500")
-        dialog.transient(self.root)
-        dialog.grab_set()
+        dialog = self._create_dialog(_("schedule_title"), "820x500")
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
-
-        # Toolbar
         toolbar = ttk.Frame(dialog)
-        toolbar.pack(fill="x", padx=10, pady=5)
+        toolbar.pack(fill="x", padx=14, pady=(12, 6))
 
-        ttk.Button(toolbar, text=_("schedule_add_button"), command=lambda: self._show_add_schedule_dialog(dialog)).pack(
-            side="left", padx=5
-        )
-        ttk.Button(toolbar, text=_("schedule_refresh"), command=lambda: self._refresh_schedule_tree()).pack(
-            side="left", padx=5
-        )
-        ttk.Button(toolbar, text=_("schedule_close"), command=dialog.destroy).pack(side="right", padx=5)
+        ttk.Button(
+            toolbar,
+            text=_("schedule_add_button"),
+            style="Accent.TButton",
+            command=lambda: self._show_add_schedule_dialog(dialog),
+        ).pack(side="left", padx=(0, 6))
+        ttk.Button(
+            toolbar, text=_("schedule_refresh"), style="App.TButton", command=self._refresh_schedule_tree
+        ).pack(side="left")
 
-        # Treeview for schedules
+        tree_frame = ttk.Frame(dialog)
+        tree_frame.pack(fill="both", expand=True, padx=14, pady=4)
+
         columns = ("id", "name", "source", "format", "schedule", "status", "last_run")
-        self.app.schedule_tree = ttk.Treeview(dialog, columns=columns, show="headings", height=15)
-        self.app.schedule_tree.heading("id", text=_("schedule_column_id"))
-        self.app.schedule_tree.heading("name", text=_("schedule_column_name"))
-        self.app.schedule_tree.heading("source", text=_("schedule_column_source"))
-        self.app.schedule_tree.heading("format", text=_("schedule_column_format"))
-        self.app.schedule_tree.heading("schedule", text=_("schedule_column_schedule"))
-        self.app.schedule_tree.heading("status", text=_("schedule_column_status"))
-        self.app.schedule_tree.heading("last_run", text=_("schedule_column_last_run"))
-        self.app.schedule_tree.column("id", width=70)
-        self.app.schedule_tree.column("name", width=150)
-        self.app.schedule_tree.column("source", width=150)
-        self.app.schedule_tree.column("format", width=100)
-        self.app.schedule_tree.column("schedule", width=120)
-        self.app.schedule_tree.column("status", width=80)
-        self.app.schedule_tree.column("last_run", width=100)
-        self.app.schedule_tree.pack(fill="both", expand=True, padx=10, pady=5)
+        self.app.schedule_tree = ttk.Treeview(tree_frame, columns=columns, show="headings", height=14)
+        headings = {
+            "id": (_("schedule_column_id"), 70),
+            "name": (_("schedule_column_name"), 150),
+            "source": (_("schedule_column_source"), 160),
+            "format": (_("schedule_column_format"), 100),
+            "schedule": (_("schedule_column_schedule"), 110),
+            "status": (_("schedule_column_status"), 80),
+            "last_run": (_("schedule_column_last_run"), 110),
+        }
+        for col, (text, width) in headings.items():
+            self.app.schedule_tree.heading(col, text=text)
+            self.app.schedule_tree.column(col, width=width)
 
-        # Scrollbar
-        vsb = ttk.Scrollbar(self.app.schedule_tree, orient="vertical", command=self.app.schedule_tree.yview)
+        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.app.schedule_tree.yview)
         self.app.schedule_tree.configure(yscrollcommand=vsb.set)
+        self.app.schedule_tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
 
-        # Bind double-click to show details
-        self.app.schedule_tree.bind("<Double-1>", lambda e: self._show_schedule_details(dialog))
+        self.app.schedule_tree.bind("<Double-1>", lambda _e: self._show_schedule_details(dialog))
 
-        # Action buttons frame
         action_frame = ttk.Frame(dialog)
-        action_frame.pack(fill="x", padx=10, pady=5)
+        action_frame.pack(fill="x", padx=14, pady=(6, 12))
 
         ttk.Button(
-            action_frame, text=_("schedule_action_enable"), command=lambda: self._schedule_toggle_status(dialog)
-        ).pack(side="left", padx=5)
+            action_frame,
+            text=_("schedule_action_enable"),
+            style="App.TButton",
+            command=lambda: self._schedule_set_status(True),
+        ).pack(side="left", padx=(0, 6))
         ttk.Button(
-            action_frame, text=_("schedule_action_disable"), command=lambda: self._schedule_toggle_status(dialog)
-        ).pack(side="left", padx=5)
+            action_frame,
+            text=_("schedule_action_disable"),
+            style="App.TButton",
+            command=lambda: self._schedule_set_status(False),
+        ).pack(side="left", padx=(0, 6))
         ttk.Button(
-            action_frame, text=_("schedule_action_edit"), command=lambda: self._show_add_schedule_dialog(dialog)
-        ).pack(side="left", padx=5)
-        ttk.Button(action_frame, text=_("schedule_action_remove"), command=lambda: self._schedule_remove(dialog)).pack(
-            side="left", padx=5
+            action_frame,
+            text=_("schedule_action_edit"),
+            style="App.TButton",
+            command=lambda: self._edit_selected_schedule(dialog),
+        ).pack(side="left", padx=(0, 6))
+        ttk.Button(
+            action_frame,
+            text=_("schedule_action_remove"),
+            style="App.TButton",
+            command=self._schedule_remove,
+        ).pack(side="left")
+        ttk.Button(action_frame, text=_("schedule_close"), style="App.TButton", command=dialog.destroy).pack(
+            side="right"
         )
 
-        # Initial load
         self._refresh_schedule_tree()
+        self._center_dialog(dialog)
 
     def _refresh_schedule_tree(self):
-        """Refresh the schedule treeview."""
         tree = getattr(self.app, "schedule_tree", None)
-        if not tree:
+        if not tree or not tree.winfo_exists():
             return
 
-        # Clear
         for item in tree.get_children():
             tree.delete(item)
 
-        # Populate
         schedules = list_schedules()
         if not schedules:
-            # Show message if no schedules
             tree.insert("", "end", values=("", _("no_schedules"), "", "", "", "", ""))
             return
 
@@ -515,127 +488,119 @@ class Presenter:
                 ),
             )
 
-    def _show_add_schedule_dialog(self, parent=None):
-        """Show dialog to add or edit a schedule."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title(
-            _("schedule_add_button")
-            if not hasattr(self, "_edit_schedule_mode") or not self._edit_schedule_mode
-            else _("schedule_action_edit")
-        )
-        dialog.transient(self.root)
-        dialog.grab_set()
-        dialog.geometry("500x450")
-
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
-
-        # Form fields
-        ttk.Label(dialog, text=_("schedule_name_label")).pack(anchor="w", padx=15, pady=(10, 2))
-        name_var = tk.StringVar()
-        if hasattr(self, "_edit_schedule_mode") and self._edit_schedule_mode:
-            name_var.set(self._edit_schedule_name)
-        ttk.Entry(dialog, textvariable=name_var, width=50).pack(fill="x", padx=15, pady=5)
-
-        ttk.Label(dialog, text=_("schedule_source_label")).pack(anchor="w", padx=15, pady=(10, 2))
-        source_var = tk.StringVar()
-        ttk.Entry(dialog, textvariable=source_var, width=50).pack(fill="x", padx=15, pady=5)
-
-        ttk.Label(dialog, text=_("schedule_output_label")).pack(anchor="w", padx=15, pady=(10, 2))
-        output_var = tk.StringVar()
-        output_entry = ttk.Entry(dialog, textvariable=output_var, width=50)
-        output_entry.pack(fill="x", padx=15, pady=5)
-        ttk.Button(dialog, text="Browse…", command=lambda: self._browse_schedule_output(output_var)).pack(
-            anchor="w", padx=15, pady=(0, 10)
-        )
-
-        ttk.Label(dialog, text=_("schedule_formats_label")).pack(anchor="w", padx=15, pady=(10, 2))
-        formats_var = tk.StringVar(value="md,pdf")
-        ttk.Entry(dialog, textvariable=formats_var, width=50).pack(fill="x", padx=15, pady=5)
-
-        ttk.Label(dialog, text=_("schedule_schedule_label")).pack(anchor="w", padx=15, pady=(10, 2))
-        schedule_var = tk.StringVar(value="daily")
-        ttk.Entry(dialog, textvariable=schedule_var, width=50).pack(fill="x", padx=15, pady=5)
-
-        # Preview
-        preview_frame = ttk.LabelFrame(dialog, text=" " + _("schedule_preview") + " ", padding=10)
-        preview_frame.pack(fill="x", padx=15, pady=10)
-        preview_label = ttk.Label(preview_frame, text="", foreground="#6b7280")
-        preview_label.pack(anchor="w")
-
-        def update_preview(*args):
-            name_var.get()
-            source = source_var.get()
-            out = output_var.get()
-            fmt = formats_var.get()
-            sched = schedule_var.get()
-            preview_label.config(
-                text=f"Will export '{fmt}' to '{out}' {sched} from {source[:30]}{'...' if len(source) > 30 else ''} (schedule: {sched})"
-            )
-
-        name_var.trace_add("write", update_preview)
-        source_var.trace_add("write", update_preview)
-        schedule_var.trace_add("write", update_preview)
-
-        # Buttons
-        btn_frame = ttk.Frame(dialog)
-        btn_frame.pack(pady=15)
-
-        def save_and_close():
-            try:
-                if hasattr(self, "_edit_schedule_mode") and self._edit_schedule_mode:
-                    # Edit mode - use existing ID
-                    add_schedule(
-                        name=name_var.get(),
-                        source=source_var.get(),
-                        output_dir=output_var.get(),
-                        formats=[f.strip() for f in formats_var.get().split(",")],
-                        schedule=schedule_var.get(),
-                    )
-                else:
-                    # Add mode
-                    add_schedule(
-                        name=name_var.get(),
-                        source=source_var.get(),
-                        output_dir=output_var.get(),
-                        formats=[f.strip() for f in formats_var.get().split(",")],
-                        schedule=schedule_var.get(),
-                    )
-                messagebox.showinfo("Schedule Added", _("schedule_added"))
-                dialog.destroy()
-                self._refresh_schedule_tree()
-            except Exception as e:
-                messagebox.showerror("Error", str(e))
-
-        ttk.Button(btn_frame, text=_("schedule_save"), command=save_and_close).pack(side="left", padx=5)
-        ttk.Button(btn_frame, text=_("schedule_cancel"), command=dialog.destroy).pack(side="left", padx=5)
-
-        dialog.wait_window()
-
-    def _browse_schedule_output(self, var):
-        """Browse for output directory."""
-        from tkinter import filedialog
-
-        folder = filedialog.askdirectory()
-        if folder:
-            var.set(folder)
-
-    def _show_schedule_details(self, parent=None):
-        """Show details for a selected schedule."""
+    def _edit_selected_schedule(self, parent):
         tree = getattr(self.app, "schedule_tree", None)
         if not tree:
             return
         selection = tree.selection()
         if not selection:
             return
-        item = tree.item(selection[0])
-        task_id = item["values"][0]
+        task_id = tree.item(selection[0])["values"][0]
+        if not task_id:
+            return
+        task = get_schedule(task_id)
+        if task:
+            self._show_add_schedule_dialog(parent, edit_task=task)
+
+    def _show_add_schedule_dialog(self, parent=None, edit_task=None):
+        title = _("schedule_action_edit") if edit_task else _("schedule_add_button")
+        dialog = self._create_dialog(title, "520x470")
+
+        form = ttk.Frame(dialog)
+        form.pack(fill="both", expand=True, padx=16, pady=(12, 4))
+
+        ttk.Label(form, text=_("schedule_name_label")).pack(anchor="w", pady=(6, 2))
+        name_var = tk.StringVar(value=edit_task.name if edit_task else "")
+        ttk.Entry(form, textvariable=name_var).pack(fill="x", pady=(0, 6))
+
+        ttk.Label(form, text=_("schedule_source_label")).pack(anchor="w", pady=(6, 2))
+        source_var = tk.StringVar(
+            value=edit_task.source if edit_task else self.app.V["database"].get()
+        )
+        ttk.Entry(form, textvariable=source_var).pack(fill="x", pady=(0, 6))
+
+        ttk.Label(form, text=_("schedule_output_label")).pack(anchor="w", pady=(6, 2))
+        out_row = ttk.Frame(form)
+        out_row.pack(fill="x", pady=(0, 6))
+        output_var = tk.StringVar(
+            value=edit_task.output_dir if edit_task else self.app.V["save_dir"].get()
+        )
+        ttk.Entry(out_row, textvariable=output_var).pack(side="left", fill="x", expand=True)
+        ttk.Button(
+            out_row, text="Browse…", style="App.TButton", command=lambda: self._browse_schedule_output(output_var)
+        ).pack(side="left", padx=(6, 0))
+
+        ttk.Label(form, text=_("schedule_formats_label")).pack(anchor="w", pady=(6, 2))
+        formats_var = tk.StringVar(value=",".join(edit_task.formats) if edit_task and edit_task.formats else "md,pdf")
+        ttk.Entry(form, textvariable=formats_var).pack(fill="x", pady=(0, 6))
+
+        ttk.Label(form, text=_("schedule_schedule_label")).pack(anchor="w", pady=(6, 2))
+        schedule_var = tk.StringVar(value=edit_task.schedule if edit_task else "daily")
+        ttk.Entry(form, textvariable=schedule_var).pack(fill="x", pady=(0, 8))
+
+        preview_frame = ttk.LabelFrame(form, text=" " + _("schedule_preview") + " ", style="Group.TLabelframe")
+        preview_frame.pack(fill="x", pady=(6, 4))
+        preview_label = ttk.Label(preview_frame, text="", style="Hint.TLabel", wraplength=450)
+        preview_label.pack(anchor="w")
+
+        def update_preview(*_args):
+            source = source_var.get()
+            out = output_var.get()
+            fmt = formats_var.get()
+            sched = schedule_var.get()
+            short_src = source[:30] + ("..." if len(source) > 30 else "")
+            preview_label.config(text=f"Will export '{fmt}' to '{out}' ({sched}) from {short_src}")
+
+        for var in (name_var, source_var, output_var, formats_var, schedule_var):
+            var.trace_add("write", update_preview)
+        update_preview()
+
+        def save_and_close():
+            try:
+                if edit_task:
+                    remove_schedule(edit_task.id)
+                add_schedule(
+                    name=name_var.get().strip(),
+                    source=source_var.get().strip(),
+                    output_dir=output_var.get().strip(),
+                    formats=[f.strip() for f in formats_var.get().split(",") if f.strip()],
+                    schedule=schedule_var.get().strip(),
+                )
+                messagebox.showinfo("Schedule Saved", _("schedule_added"))
+                dialog.destroy()
+                self._refresh_schedule_tree()
+            except Exception as e:
+                messagebox.showerror("Error", str(e))
+
+        self._dialog_buttons(
+            dialog,
+            [
+                (_("schedule_cancel"), dialog.destroy, False),
+                (_("schedule_save"), save_and_close, True),
+            ],
+        )
+        self._center_dialog(dialog)
+        dialog.wait_window()
+
+    def _browse_schedule_output(self, var):
+        folder = filedialog.askdirectory()
+        if folder:
+            var.set(folder)
+
+    def _show_schedule_details(self, _parent=None):
+        tree = getattr(self.app, "schedule_tree", None)
+        if not tree:
+            return
+        selection = tree.selection()
+        if not selection:
+            return
+        task_id = tree.item(selection[0])["values"][0]
         if not task_id:
             return
         task = get_schedule(task_id)
         if not task:
             return
 
-        # Show details in messagebox
         details = [
             f"Name: {task.name}",
             f"ID: {task.id}",
@@ -649,118 +614,126 @@ class Presenter:
         ]
         messagebox.showinfo("Schedule Details", "\n".join(details))
 
-    def _schedule_remove(self, parent=None):
-        """Remove a selected schedule."""
+    def _schedule_remove(self):
         tree = getattr(self.app, "schedule_tree", None)
         if not tree:
             return
         selection = tree.selection()
         if not selection:
             return
-        item = tree.item(selection[0])
-        task_id = item["values"][0]
-        task_name = item["values"][1]
+        values = tree.item(selection[0])["values"]
+        task_id, task_name = values[0], values[1]
+        if not task_id:
+            return
         if messagebox.askyesno("Remove Schedule", f"Remove schedule '{task_name}'?"):
-            remove_schedule(task_id or task_name)
+            remove_schedule(task_id)
             self._refresh_schedule_tree()
 
-    def _schedule_toggle_status(self, parent=None):
-        """Enable or disable a selected schedule."""
+    def _schedule_set_status(self, enable: bool):
         tree = getattr(self.app, "schedule_tree", None)
         if not tree:
             return
         selection = tree.selection()
         if not selection:
             return
-        item = tree.item(selection[0])
-        task_id = item["values"][0]
-        task_name = item["values"][1]
-        current_status = item["values"][6]
+        values = tree.item(selection[0])["values"]
+        task_id, task_name = values[0], values[1]
+        if not task_id:
+            return
 
-        if current_status == ScheduleStatus.ACTIVE.value:
-            result = disable_schedule(task_id or task_name)
-            if result:
-                messagebox.showinfo("Disabled", _("schedule_disabled"))
-            else:
-                messagebox.showerror("Error", _("schedule_error"))
+        if enable:
+            ok = enable_schedule(task_id or task_name)
+            messagebox.showinfo("Enabled", _("schedule_enabled")) if ok else messagebox.showerror(
+                "Error", _("schedule_error")
+            )
         else:
-            result = enable_schedule(task_id or task_name)
-            if result:
-                messagebox.showinfo("Enabled", _("schedule_enabled"))
-            else:
-                messagebox.showerror("Error", _("schedule_error"))
-
+            ok = disable_schedule(task_id or task_name)
+            messagebox.showinfo("Disabled", _("schedule_disabled")) if ok else messagebox.showerror(
+                "Error", _("schedule_error")
+            )
         self._refresh_schedule_tree()
 
+    def _schedule_toggle_status(self, _parent=None):
+        tree = getattr(self.app, "schedule_tree", None)
+        if not tree:
+            return
+        selection = tree.selection()
+        if not selection:
+            return
+        values = tree.item(selection[0])["values"]
+        if not values[0]:
+            return
+        current_status = values[5]
+        self._schedule_set_status(current_status != ScheduleStatus.ACTIVE.value)
+
+    # ---- queue dialog ----
     def show_queue(self):
-        """Show the export queue dialog."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title("Export Queue")
-        dialog.geometry("800x500")
-        dialog.transient(self.root)
-        dialog.grab_set()
+        dialog = self._create_dialog("Export Queue", "840x520")
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
-
-        # Toolbar
         toolbar = ttk.Frame(dialog)
-        toolbar.pack(fill="x", padx=10, pady=5)
+        toolbar.pack(fill="x", padx=14, pady=(12, 6))
 
-        ttk.Button(toolbar, text="Add Current Settings", command=lambda: [self.add_to_queue(), dialog.destroy()]).pack(
-            side="left", padx=5
-        )
-        ttk.Button(toolbar, text="Pause Selected", command=lambda: self._queue_pause_selected(dialog)).pack(
-            side="left", padx=5
-        )
-        ttk.Button(toolbar, text="Resume Selected", command=lambda: self._queue_resume_selected(dialog)).pack(
-            side="left", padx=5
-        )
-        ttk.Button(toolbar, text="Remove Selected", command=lambda: self._queue_remove_selected(dialog)).pack(
-            side="left", padx=5
-        )
-        ttk.Button(toolbar, text="Cancel Selected", command=lambda: self._queue_cancel_selected(dialog)).pack(
-            side="left", padx=5
-        )
-        ttk.Button(toolbar, text="Retry Selected", command=lambda: self._queue_retry_selected(dialog)).pack(
-            side="left", padx=5
-        )
-        ttk.Button(toolbar, text="Clear History", command=lambda: self._queue_clear_history(dialog)).pack(
-            side="left", padx=5
-        )
-        ttk.Button(toolbar, text="Refresh", command=lambda: self.refresh_queue_display(dialog)).pack(
-            side="right", padx=5
-        )
+        ttk.Button(
+            toolbar,
+            text="Add Current Settings",
+            style="Accent.TButton",
+            command=lambda: [self.add_to_queue(), self.refresh_queue_display(dialog)],
+        ).pack(side="left", padx=(0, 6))
+        ttk.Button(
+            toolbar, text="Pause", style="App.TButton", command=lambda: self._queue_pause_selected(dialog)
+        ).pack(side="left", padx=(0, 4))
+        ttk.Button(
+            toolbar, text="Resume", style="App.TButton", command=lambda: self._queue_resume_selected(dialog)
+        ).pack(side="left", padx=(0, 4))
+        ttk.Button(
+            toolbar, text="Cancel", style="App.TButton", command=lambda: self._queue_cancel_selected(dialog)
+        ).pack(side="left", padx=(0, 4))
+        ttk.Button(
+            toolbar, text="Retry", style="App.TButton", command=lambda: self._queue_retry_selected(dialog)
+        ).pack(side="left", padx=(0, 4))
+        ttk.Button(
+            toolbar, text="Remove", style="App.TButton", command=lambda: self._queue_remove_selected(dialog)
+        ).pack(side="left", padx=(0, 4))
+        ttk.Button(
+            toolbar, text="Clear History", style="App.TButton", command=lambda: self._queue_clear_history(dialog)
+        ).pack(side="left")
+        ttk.Button(
+            toolbar, text="Refresh", style="App.TButton", command=lambda: self.refresh_queue_display(dialog)
+        ).pack(side="right")
 
-        # Queue treeview
+        tree_frame = ttk.Frame(dialog)
+        tree_frame.pack(fill="both", expand=True, padx=14, pady=4)
+
         columns = ("id", "name", "status", "progress", "pages", "message")
-        self.app.queue_tree = ttk.Treeview(dialog, columns=columns, show="headings", height=20)
-        self.app.queue_tree.heading("id", text="ID")
-        self.app.queue_tree.heading("name", text="Name")
-        self.app.queue_tree.heading("status", text="Status")
-        self.app.queue_tree.heading("progress", text="Progress")
-        self.app.queue_tree.heading("pages", text="Pages")
-        self.app.queue_tree.heading("message", text="Message")
-        self.app.queue_tree.column("id", width=60)
-        self.app.queue_tree.column("name", width=200)
-        self.app.queue_tree.column("status", width=100)
-        self.app.queue_tree.column("progress", width=80)
-        self.app.queue_tree.column("pages", width=80)
-        self.app.queue_tree.column("message", width=250)
-        self.app.queue_tree.pack(fill="both", expand=True, padx=10, pady=5)
+        self.app.queue_tree = ttk.Treeview(tree_frame, columns=columns, show="headings", height=18)
+        col_defs = {
+            "id": ("ID", 70),
+            "name": ("Name", 190),
+            "status": ("Status", 95),
+            "progress": ("Progress", 75),
+            "pages": ("Pages", 80),
+            "message": ("Message", 280),
+        }
+        for col, (text, width) in col_defs.items():
+            self.app.queue_tree.heading(col, text=text)
+            self.app.queue_tree.column(col, width=width)
 
-        # Status bar
+        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.app.queue_tree.yview)
+        self.app.queue_tree.configure(yscrollcommand=vsb.set)
+        self.app.queue_tree.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+
         status_frame = ttk.Frame(dialog)
-        status_frame.pack(fill="x", padx=10, pady=5)
+        status_frame.pack(fill="x", padx=14, pady=(4, 12))
         self.app.queue_status_var = tk.StringVar(value="")
-        ttk.Label(status_frame, textvariable=self.app.queue_status_var).pack(side="left")
+        ttk.Label(status_frame, textvariable=self.app.queue_status_var, style="Hint.TLabel").pack(side="left")
+        ttk.Button(status_frame, text="Close", style="App.TButton", command=dialog.destroy).pack(side="right")
 
-        # Bind double-click to show details
-        self.app.queue_tree.bind("<Double-1>", lambda e: self._show_job_details(dialog))
+        self.app.queue_tree.bind("<Double-1>", lambda _e: self._show_job_details(dialog))
 
-        # Initial load
         self.refresh_queue_display(dialog)
+        self._center_dialog(dialog)
 
-        # Auto-refresh
         def auto_refresh():
             if dialog.winfo_exists():
                 self.refresh_queue_display(dialog)
@@ -768,16 +741,13 @@ class Presenter:
 
         dialog.after(1000, auto_refresh)
 
-    def refresh_queue_display(self, dialog=None):
-        """Refresh the queue treeview."""
+    def refresh_queue_display(self, _dialog=None):
         tree = getattr(self.app, "queue_tree", None)
-        if not tree:
+        if not tree or not tree.winfo_exists():
             return
 
-        # Save selection
-        selection = tree.selection()
+        selected_ids = {tree.item(item, "values")[0] for item in tree.selection()}
 
-        # Clear and repopulate
         for item in tree.get_children():
             tree.delete(item)
 
@@ -786,235 +756,170 @@ class Presenter:
             status = job.status.value
             progress_pct = int(job.progress * 100)
             pages = f"{job.current_page}/{job.total_pages}" if job.total_pages > 0 else "—"
-            msg = job.message[:80] if job.message else ""
-            if job.error:
-                msg = f"Error: {job.error[:60]}"
+            msg = f"Error: {job.error[:60]}" if job.error else (job.message[:80] if job.message else "")
 
-            # Color by status
-            tags = ()
-            if job.status == JobStatus.RUNNING:
-                tags = ("running",)
-            elif job.status == JobStatus.COMPLETED:
-                tags = ("completed",)
-            elif job.status == JobStatus.FAILED:
-                tags = ("failed",)
-            elif job.status == JobStatus.CANCELLED:
-                tags = ("cancelled",)
-            elif job.status == JobStatus.PAUSED:
-                tags = ("paused",)
-
-            tree.insert(
+            tag_map = {
+                JobStatus.RUNNING: ("running",),
+                JobStatus.COMPLETED: ("completed",),
+                JobStatus.FAILED: ("failed",),
+                JobStatus.CANCELLED: ("cancelled",),
+                JobStatus.PAUSED: ("paused",),
+            }
+            item_id = tree.insert(
                 "",
                 "end",
-                values=(
-                    job.id,
-                    job.name,
-                    status,
-                    f"{progress_pct}%",
-                    pages,
-                    msg,
-                ),
-                tags=tags,
+                values=(job.id, job.name, status, f"{progress_pct}%", pages, msg),
+                tags=tag_map.get(job.status, ()),
             )
+            if job.id in selected_ids:
+                tree.selection_add(item_id)
 
-        # Configure tags
         tree.tag_configure("running", background="#e8f5e9")
         tree.tag_configure("completed", background="#e3f2fd")
         tree.tag_configure("failed", background="#ffebee")
         tree.tag_configure("cancelled", background="#f5f5f5")
         tree.tag_configure("paused", background="#fff3e0")
 
-        # Restore selection
-        for item_id in selection:
-            if tree.exists(item_id):
-                tree.selection_add(item_id)
-
-        # Update status bar
         stats = self.export_queue.get_stats()
-        status_text = f"Total: {sum(stats.values())}  |  Pending: {stats.get('pending', 0)}  Running: {stats.get('running', 0)}  Completed: {stats.get('completed', 0)}  Failed: {stats.get('failed', 0)}  Cancelled: {stats.get('cancelled', 0)}"
+        status_text = (
+            f"Total: {sum(stats.values())}  |  Pending: {stats.get('pending', 0)}  |  "
+            f"Running: {stats.get('running', 0)}  |  Completed: {stats.get('completed', 0)}  |  "
+            f"Failed: {stats.get('failed', 0)}  |  Cancelled: {stats.get('cancelled', 0)}"
+        )
         if hasattr(self.app, "queue_status_var"):
             self.app.queue_status_var.set(status_text)
 
-    def _queue_remove_selected(self, dialog):
-        """Remove selected job from queue."""
+    def _selected_queue_job(self) -> Optional[ExportJob]:
         tree = getattr(self.app, "queue_tree", None)
         if not tree:
-            return
+            return None
         selection = tree.selection()
         if not selection:
+            return None
+        job_id = tree.item(selection[0])["values"][0]
+        return self.export_queue.get_job(job_id)
+
+    def _queue_remove_selected(self, dialog):
+        job = self._selected_queue_job()
+        if not job:
             return
-        item = tree.item(selection[0])
-        job_id = item["values"][0]
-        job = self.export_queue.get_job(job_id)
-        if job and job.status == JobStatus.RUNNING:
+        if job.status == JobStatus.RUNNING:
             messagebox.showwarning("Cannot Remove", "Cannot remove a running job. Cancel it first.")
             return
-        if messagebox.askyesno("Remove Job", f"Remove job '{item['values'][1]}' from queue?"):
-            self.export_queue.remove_job(job_id)
+        if messagebox.askyesno("Remove Job", f"Remove job '{job.name}' from queue?"):
+            self.export_queue.remove_job(job.id)
             self.refresh_queue_display(dialog)
 
     def _queue_pause_selected(self, dialog):
-        """Pause selected job."""
-        tree = getattr(self.app, "queue_tree", None)
-        if not tree:
-            return
-        selection = tree.selection()
-        if not selection:
-            return
-        item = tree.item(selection[0])
-        job_id = item["values"][0]
-        job = self.export_queue.get_job(job_id)
+        job = self._selected_queue_job()
         if job and job.status == JobStatus.PENDING:
-            self.export_queue.pause_job(job_id)
+            self.export_queue.pause_job(job.id)
             self.refresh_queue_display(dialog)
 
     def _queue_resume_selected(self, dialog):
-        """Resume selected job."""
-        tree = getattr(self.app, "queue_tree", None)
-        if not tree:
-            return
-        selection = tree.selection()
-        if not selection:
-            return
-        item = tree.item(selection[0])
-        job_id = item["values"][0]
-        job = self.export_queue.get_job(job_id)
+        job = self._selected_queue_job()
         if job and job.status == JobStatus.PAUSED:
-            self.export_queue.resume_job(job_id)
+            self.export_queue.resume_job(job.id)
             self.refresh_queue_display(dialog)
 
     def _queue_cancel_selected(self, dialog):
-        """Cancel selected job."""
-        tree = getattr(self.app, "queue_tree", None)
-        if not tree:
-            return
-        selection = tree.selection()
-        if not selection:
-            return
-        item = tree.item(selection[0])
-        job_id = item["values"][0]
-        job = self.export_queue.get_job(job_id)
+        job = self._selected_queue_job()
         if job and job.status in (JobStatus.RUNNING, JobStatus.PENDING, JobStatus.PAUSED):
-            self.export_queue.cancel_job(job_id)
+            self.export_queue.cancel_job(job.id)
             self.refresh_queue_display(dialog)
 
     def _queue_retry_selected(self, dialog):
-        """Retry selected job."""
-        tree = getattr(self.app, "queue_tree", None)
-        if not tree:
-            return
-        selection = tree.selection()
-        if not selection:
-            return
-        item = tree.item(selection[0])
-        job_id = item["values"][0]
-        job = self.export_queue.get_job(job_id)
+        job = self._selected_queue_job()
         if job and job.status in (JobStatus.FAILED, JobStatus.CANCELLED):
-            self.export_queue.retry_job(job_id)
+            self.export_queue.retry_job(job.id)
             self.refresh_queue_display(dialog)
 
     def _queue_clear_history(self, dialog):
-        """Clear completed/failed/cancelled jobs from history."""
         if messagebox.askyesno("Clear History", "Remove all completed, failed, and cancelled jobs from the queue?"):
             self.export_queue.clear_history()
             self.refresh_queue_display(dialog)
 
-    def _show_job_details(self, parent):
-        """Show detailed job information."""
-        tree = getattr(self.app, "queue_tree", None)
-        if not tree:
-            return
-        selection = tree.selection()
-        if not selection:
-            return
-        item = tree.item(selection[0])
-        job_id = item["values"][0]
-        job = self.export_queue.get_job(job_id)
+    def _show_job_details(self, _parent):
+        job = self._selected_queue_job()
         if not job:
             return
 
-        detail_dialog = tk.Toplevel(parent)
-        detail_dialog.title(f"Job Details: {job.name}")
-        detail_dialog.geometry("500x400")
-        detail_dialog.transient(parent)
-        detail_dialog.grab_set()
+        detail_dialog = self._create_dialog(f"Job Details: {job.name}", "520x420")
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
-
-        text = tk.Text(detail_dialog, wrap="word", padx=10, pady=10)
-        text.pack(fill="both", expand=True, padx=10, pady=10)
+        text = tk.Text(detail_dialog, wrap="word", bg="#f9fafb")
+        if hasattr(self.app, "style_text_widget"):
+            self.app.style_text_widget(text, monospace=True)
+        text.pack(fill="both", expand=True, padx=14, pady=(12, 6))
 
         details = [
-            f"ID: {job.id}",
-            f"Name: {job.name}",
-            f"Status: {job.status.value}",
-            f"Priority: {job.priority.name}",
-            f"Created: {job.created_at}",
-            f"Started: {job.started_at or '—'}",
+            f"ID:        {job.id}",
+            f"Name:      {job.name}",
+            f"Status:    {job.status.value}",
+            f"Priority:  {job.priority.name}",
+            f"Created:   {job.created_at}",
+            f"Started:   {job.started_at or '—'}",
             f"Completed: {job.completed_at or '—'}",
-            f"Progress: {int(job.progress * 100)}%",
-            f"Pages: {job.current_page}/{job.total_pages}",
-            f"Message: {job.message}",
+            f"Progress:  {int(job.progress * 100)}%",
+            f"Pages:     {job.current_page}/{job.total_pages}",
+            f"Message:   {job.message}",
         ]
         if job.error:
-            details.append(f"Error: {job.error}")
+            details.append(f"Error:     {job.error}")
         if job.result:
-            details.append(f"Output: {job.result.get('out_dir', '—')}")
-            details.append(f"Total pages: {job.result.get('total', 0)}")
-            details.append(f"Skipped: {job.result.get('skipped', 0)}")
-            details.append(f"Failed: {job.result.get('failed', 0)}")
-            details.append(f"Timing: {job.result.get('timing', '—')}")
+            details.extend(
+                [
+                    f"Output:    {job.result.get('out_dir', '—')}",
+                    f"Total:     {job.result.get('total', 0)}",
+                    f"Skipped:   {job.result.get('skipped', 0)}",
+                    f"Failed:    {job.result.get('failed', 0)}",
+                    f"Timing:    {job.result.get('timing', '—')}",
+                ]
+            )
 
         text.insert("1.0", "\n".join(details))
         text.config(state="disabled")
 
-        ttk.Button(detail_dialog, text="Close", command=detail_dialog.destroy).pack(pady=10)
+        self._dialog_buttons(detail_dialog, [("Close", detail_dialog.destroy, True)])
+        self._center_dialog(detail_dialog)
 
+    # ---- timing report ----
     def show_timing_report(self):
-        """Show the export timing report viewer."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title(_("timing_report_title", "Export Timing Report"))
-        dialog.geometry("700x500")
-        dialog.transient(self.root)
-        dialog.grab_set()
+        dialog = self._create_dialog(_("timing_report_title", "Export Timing Report"), "720x520")
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
-
-        # Toolbar
         toolbar = ttk.Frame(dialog)
-        toolbar.pack(fill="x", padx=10, pady=5)
+        toolbar.pack(fill="x", padx=14, pady=(12, 6))
+
+        text_frame = ttk.Frame(dialog)
+        text_frame.pack(fill="both", expand=True, padx=14, pady=4)
+
+        text_area = tk.Text(text_frame, wrap="word", bg="#f9fafb")
+        if hasattr(self.app, "style_text_widget"):
+            self.app.style_text_widget(text_area, monospace=True)
+        scrollbar = ttk.Scrollbar(text_frame, orient="vertical", command=text_area.yview)
+        text_area.config(yscrollcommand=scrollbar.set)
+        text_area.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
 
         ttk.Button(
-            toolbar, text=_("timing_report_load", "Load Report…"), command=lambda: self._load_timing_report(text_area)
-        ).pack(side="left", padx=5)
-        ttk.Button(toolbar, text="Close", command=dialog.destroy).pack(side="right", padx=5)
+            toolbar,
+            text=_("timing_report_load", "Load Report…"),
+            style="App.TButton",
+            command=lambda: self._load_timing_report(text_area),
+        ).pack(side="left")
 
-        # Text area for report
-        text_area = tk.Text(dialog, wrap="word", padx=10, pady=10, font=("Consolas", 10))
-        text_area.pack(fill="both", expand=True, padx=10, pady=5)
-
-        # Scrollbar
-        scrollbar = ttk.Scrollbar(text_area, orient="vertical", command=text_area.yview)
-        scrollbar.pack(side="right", fill="y")
-        text_area.config(yscrollcommand=scrollbar.set)
-
-        # Try to load timing report from last export or from output folder
+        self._dialog_buttons(dialog, [("Close", dialog.destroy, True)])
         self._load_last_timing_report(text_area)
+        self._center_dialog(dialog)
 
     def _load_timing_report(self, text_area):
-        """Load a timing report from a file."""
-        import json
-        from tkinter import filedialog
-
+        save_var = self.app.V.get("save_dir") if hasattr(self.app, "V") else None
+        initial = save_var.get() if save_var and save_var.get() else os.path.expanduser("~")
         file_path = filedialog.askopenfilename(
             title="Select Timing Report",
             filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
-            initialdir=self.app.V.get("save_dir", tk.StringVar(value="")).get()
-            if hasattr(self.app, "V") and self.app.V.get("save_dir")
-            else os.path.expanduser("~"),
+            initialdir=initial,
             parent=self.root,
         )
-
         if not file_path:
             return
 
@@ -1026,16 +931,8 @@ class Presenter:
             messagebox.showerror("Error", f"Failed to load timing report: {e}")
 
     def _load_last_timing_report(self, text_area):
-        """Try to load the timing report from the last export."""
-        import json
-        import os
-
-        # Try to find timing_report.json in the output folder
-        save_dir = (
-            self.app.V.get("save_dir", tk.StringVar(value="")).get()
-            if hasattr(self.app, "V") and self.app.V.get("save_dir")
-            else ""
-        )
+        save_var = self.app.V.get("save_dir") if hasattr(self.app, "V") else None
+        save_dir = save_var.get() if save_var else ""
         if save_dir:
             timing_path = os.path.join(save_dir, "timing_report.json")
             if os.path.exists(timing_path):
@@ -1047,34 +944,29 @@ class Presenter:
                 except Exception:
                     pass
 
-        # No timing report found
         text_area.insert(
             "1.0",
             _(
                 "timing_report_no_data",
-                "No timing data available.\n\nEnable 'Save timing_report.json with export profiling data' in the Output tab to generate timing reports.",
+                "No timing data available.\n\n"
+                "Enable 'Save timing_report.json with export profiling data' in the Output tab to generate timing reports.",
             ),
         )
         text_area.config(state="disabled")
 
     def _display_timing_report(self, text_area, data: dict):
-        """Display timing report data in the text area."""
         text_area.config(state="normal")
         text_area.delete("1.0", "end")
 
-        lines = []
-        lines.append("╔══════════════════════════════════════════════════════════╗")
-        lines.append("║           EXPORT TIMING REPORT                           ║")
-        lines.append("╚══════════════════════════════════════════════════════════╝")
-        lines.append("")
+        lines = [
+            "============================================================",
+            "                    EXPORT TIMING REPORT                    ",
+            "============================================================",
+            "",
+        ]
 
-        # Total time
-        total_ms = (
-            data.get("notion_api", {}).get("total_ms", 0)
-            + data.get("images", {}).get("total_ms", 0)
-            + data.get("pdf", {}).get("total_ms", 0)
-            + data.get("merge", {}).get("total_ms", 0)
-            + data.get("other", {}).get("total_ms", 0)
+        total_ms = sum(
+            data.get(k, {}).get("total_ms", 0) for k in ("notion_api", "images", "pdf", "merge", "other")
         )
         api_wait = data.get("api_wait_ms", 0)
 
@@ -1082,7 +974,6 @@ class Presenter:
         if api_wait:
             lines.append(f"API Rate-limiter Wait: {api_wait:.0f} ms ({api_wait / 1000:.2f} s)")
         lines.append("")
-
         lines.append(f"{_('timing_report_categories', 'Categories:')}")
         lines.append("")
 
@@ -1103,39 +994,30 @@ class Presenter:
 
             if count > 0:
                 lines.append(f"  {label}:")
-                lines.append(f"    Count:     {count} {unit}")
-                lines.append(f"    Total:     {total:.2f} ms")
-                lines.append(f"    Average:   {avg:.2f} ms/op")
+                lines.append(f"    Count:      {count} {unit}")
+                lines.append(f"    Total:      {total:.2f} ms")
+                lines.append(f"    Average:    {avg:.2f} ms/op")
                 if bytes_dl > 0:
-                    mb = bytes_dl / (1024 * 1024)
-                    lines.append(f"    Downloaded: {mb:.2f} MB")
+                    lines.append(f"    Downloaded: {bytes_dl / (1024 * 1024):.2f} MB")
                 lines.append("")
 
-        # Percentage breakdown
         if total_ms > 0:
             lines.append("Percentage Breakdown:")
             for label, key, _unit in categories:
-                cat = data.get(key, {})
-                ms = cat.get("total_ms", 0)
+                ms = data.get(key, {}).get("total_ms", 0)
                 if ms > 0:
-                    pct = (ms / total_ms) * 100
-                    lines.append(f"  {label}: {pct:.1f}%")
+                    lines.append(f"  {label}: {(ms / total_ms) * 100:.1f}%")
 
         text_area.insert("1.0", "\n".join(lines))
         text_area.config(state="disabled")
 
+    # ---- Notion data actions ----
     def load_properties(self):
-        """Load Notion page properties."""
         c = self.app.collect()
-        if not self.validate_basic(c)[0]:
+        if not self.app.need_basic(c):
             return
 
         def work():
-            # Create a client
-            from notion_client import Client
-
-            from pageout.sources.notion_api import load_property_names
-
             client = Client(auth=c["token"])
             return load_property_names(client, c["database"], c["source_type"])
 
@@ -1145,12 +1027,8 @@ class Presenter:
                 return
             self.app.loaded_props = names
             self.app.props_list.set_items(names)
-            # Update sort and filter combos
-            from pageout.core.config import SORT_BUILTIN
-
             self.app.sort_combo.config(values=SORT_BUILTIN + names)
             self.app.filter_combo.config(values=[""] + names + ["Title", "Date"])
-            # Build hint string
             hint = (
                 "Placeholders: {title} {date} {index} {created} {edited} {parent}\n"
                 "Your properties: "
@@ -1160,18 +1038,14 @@ class Presenter:
             self.app.hint.set(hint)
             self.app.append_log(f"Loaded {len(names)} properties.")
 
-        self.root.bg(work, done)
+        self.app.bg(work, done)
+
+    load_props = load_properties
 
     def load_pages(self):
-        """Load pages from Notion."""
         c = self.app.collect()
-        if not self.validate_basic(c)[0]:
+        if not self.app.need_basic(c):
             return
-
-        def work():
-            from pageout.core.pipeline import Exporter
-
-            return Exporter(c).fetch_roots()
 
         def done(pages, err):
             if err:
@@ -1180,38 +1054,30 @@ class Presenter:
             self.app.loaded_pages, self.app.loaded_source = pages, c["database"].strip()
             labels = []
             for p in pages:
-                from pageout.sources.notion_api import page_fields
-
-                f = page_fields(p, i=0, n=2)  # Simplified
-                labels.append(f"{f.get('date', '—')}   {f.get('title', '')}")
+                f = page_fields(p)
+                labels.append(f"{f.get('date') or '—'}   {f.get('title', '')}")
             self.app.pages_list.set_items(labels)
             self.app.append_log(f"Loaded {len(pages)} pages. Deselect the ones you don't want.")
 
-        self.root.bg(lambda: Exporter(c).fetch_roots(), done)
+        self.app.bg(lambda: Exporter(c).fetch_roots(), done)
 
     def preview_names(self):
-        """Preview file names based on current config."""
         try:
             c = self.app.collect()
         except Exception:
             messagebox.showerror("Invalid value", EN.get("invalid_value_msg", "Check the numeric fields."))
             return
 
-        if not self.validate_basic(c)[0]:
+        if not self.app.need_basic(c):
             return
 
         def work():
-            from pageout.core.pipeline import Exporter
-
             return Exporter(c).fetch_roots()[:8]
 
         def done(pages, err):
             if err:
                 messagebox.showerror("Preview failed", str(err))
                 return
-            from pageout.core.naming import build_name
-            from pageout.sources.notion_api import page_fields
-
             names = [build_name(c["name_format"], page_fields(p, i, 2)) for i, p in enumerate(pages, 1)]
             img = [
                 build_name(
@@ -1224,16 +1090,14 @@ class Presenter:
                 "Files:\n" + "\n".join(names) + "\n\nImages:\n" + "\n".join(x + ".png" for x in img),
             )
 
-        self.root.bg(work, done)
+        self.app.bg(work, done)
 
     def choose_folder(self):
-        """Open folder selection dialog."""
         d = filedialog.askdirectory(title="Choose output folder")
         if d:
             self.app.V["save_dir"].set(d)
 
     def choose_icon_file(self):
-        """Choose custom icon file."""
         p = filedialog.askopenfilename(
             title="Choose custom icon image",
             filetypes=[("Images", "*.png *.jpg *.jpeg *.gif *.webp *.svg"), ("All files", "*.*")],
@@ -1242,73 +1106,54 @@ class Presenter:
             self.app.V["icon_custom_file"].set(p)
 
     def select_pages(self, all_: bool = False):
-        """Select/deselect all pages."""
         if hasattr(self.app, "pages_list"):
             self.app.pages_list.select_all(all_)
 
     def on_close(self):
-        """Handle window close event."""
         try:
-            # Check if we should confirm exit
-            if self.prefs_confirm_exit.get() if hasattr(self, "prefs_confirm_exit") else False:
+            confirm_var = self.app.V.get("prefs_confirm_exit")
+            if confirm_var and confirm_var.get():
                 if not messagebox.askyesno("Confirm Exit", "Are you sure you want to exit?"):
-                    return  # Don't close
+                    return
 
-            # Check for running jobs
             if self.export_queue.is_running():
                 if not messagebox.askyesno(
                     "Running Export",
                     "An export job is currently running. Exit anyway? (The job will be cancelled.)",
                 ):
-                    return  # Don't close
-                # Cancel running job
+                    return
                 running_job = self.export_queue.get_running_job()
                 if running_job:
                     self.export_queue.cancel_job(running_job.id)
 
-            # Stop queue processor
             self.export_queue.stop_processing(wait=False)
-
-            # Save window geometry
             self._save_window_geometry()
 
-            # Save config on close
             warn = self.save_config()
             if warn:
-                if not messagebox.askyesno(
-                    "Unsaved changes",
-                    f"You have unsaved changes.\n{warn}\n\nSave anyway?",
-                ):
-                    return  # Don't close
+                if not messagebox.askyesno("Unsaved changes", f"You have unsaved changes.\n{warn}\n\nExit anyway?"):
+                    return
             self.root.destroy()
         except Exception:
             self.root.destroy()
 
-    # === U2: New methods for menu bar and shortcuts ===
-
+    # ---- menu & profile actions ----
     def new_config(self):
-        """Create a new configuration (reset to defaults)."""
         if self._unsaved_changes:
             if not messagebox.askyesno("Unsaved changes", "Discard unsaved changes and start fresh?"):
                 return
-        # Reset all variables to defaults
         for key, default in DEFAULTS.items():
             if key in self.app.V:
-                if isinstance(default, bool):
-                    self.app.V[key].set(default)
-                elif isinstance(default, int):
-                    self.app.V[key].set(default)
-                elif isinstance(default, float):
-                    self.app.V[key].set(default)
+                if isinstance(default, list):
+                    self.app.V[key].set(json.dumps(default))
                 else:
                     self.app.V[key].set(default)
+        if hasattr(self.app, "css_text"):
+            self.app.css_text.delete("1.0", "end")
+            self.app.css_text.insert("1.0", DEFAULTS.get("custom_css", ""))
         self._unsaved_changes = False
 
     def open_config_folder(self):
-        """Open the config folder in file explorer."""
-        import subprocess
-        import sys
-
         try:
             if sys.platform.startswith("win"):
                 os.startfile(CONFIG_DIR)
@@ -1320,70 +1165,46 @@ class Presenter:
             messagebox.showerror("Error", f"Could not open config folder: {e}")
 
     def save_profile(self):
-        """Save current settings as a named profile."""
-        from tkinter import simpledialog
-
         name = simpledialog.askstring("Save Profile", "Enter profile name:", parent=self.root)
         if not name:
             return
-
-        # Collect current config
-        c = self.app.collect()
-
-        # Save profile using the profiles module (filters secrets and runtime keys)
         try:
-            save_profile(name, c)
+            save_profile(name, self.app.collect())
             messagebox.showinfo("Profile Saved", f"Profile '{name}' saved successfully.")
         except Exception as e:
             messagebox.showerror("Error", f"Failed to save profile: {e}")
 
     def load_profile(self):
-        """Load a saved profile."""
         profiles = list_profiles()
         if not profiles:
             messagebox.showinfo("No Profiles", "No profiles found. Save a profile first.")
             return
 
-        # Show dialog to select profile
-        dialog = tk.Toplevel(self.root)
-        dialog.title("Load Profile")
-        dialog.geometry("300x400")
-        dialog.transient(self.root)
-        dialog.grab_set()
+        dialog = self._create_dialog("Load Profile", "340x400")
+        ttk.Label(dialog, text="Select a profile to load:").pack(anchor="w", padx=14, pady=(12, 6))
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
-        ttk.Label(dialog, text="Select a profile to load:").pack(pady=10)
-
-        listbox = tk.Listbox(dialog)
+        listbox = tk.Listbox(dialog, relief="solid", borderwidth=1, highlightthickness=0)
         for p in profiles:
             listbox.insert(tk.END, p)
-        listbox.pack(fill="both", expand=True, padx=10, pady=5)
+        listbox.pack(fill="both", expand=True, padx=14, pady=4)
 
         def on_load():
             selection = listbox.curselection()
             if selection:
-                profile_name = profiles[selection[0]]
-                self._load_profile_file(profile_name)
+                self._load_profile_file(profiles[selection[0]])
                 dialog.destroy()
 
-        btn_frame = ttk.Frame(dialog)
-        btn_frame.pack(pady=10)
-        ttk.Button(btn_frame, text="Load", command=on_load).pack(side="left", padx=5)
-        ttk.Button(btn_frame, text="Cancel", command=dialog.destroy).pack(side="left", padx=5)
-
+        listbox.bind("<Double-1>", lambda _e: on_load())
+        self._dialog_buttons(dialog, [("Cancel", dialog.destroy, False), ("Load", on_load, True)])
+        self._center_dialog(dialog)
         self.root.wait_window(dialog)
 
     def _load_profile_file(self, profile_name: str):
-        """Load a specific profile file."""
         try:
             profile_data = load_profile(profile_name)
-
-            # Merge with defaults using the profiles module
             cfg = load_config()
             merge_profile_into_config(profile_data, cfg)
 
-            # Apply merged config to UI
-            _json = __import__("json")
             for key, val in cfg.items():
                 if key in self.app.V:
                     default = DEFAULTS.get(key)
@@ -1394,11 +1215,7 @@ class Presenter:
                     elif isinstance(default, float):
                         self.app.V[key].set(float(val))
                     elif isinstance(default, list):
-                        # For list defaults (like 'sources'), store as JSON string
-                        if isinstance(val, list):
-                            self.app.V[key].set(_json.dumps(val))
-                        else:
-                            self.app.V[key].set(str(val))
+                        self.app.V[key].set(json.dumps(val) if isinstance(val, list) else str(val))
                     else:
                         self.app.V[key].set(str(val))
 
@@ -1407,21 +1224,14 @@ class Presenter:
             messagebox.showerror("Error", f"Failed to load profile: {e}")
 
     def manage_profiles(self):
-        """Open manage profiles dialog."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title("Manage Profiles")
-        dialog.geometry("400x400")
-        dialog.transient(self.root)
-        dialog.grab_set()
+        dialog = self._create_dialog("Manage Profiles", "420x420")
+        ttk.Label(dialog, text="Saved Profiles:").pack(anchor="w", padx=14, pady=(12, 6))
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
-        ttk.Label(dialog, text="Saved Profiles:").pack(pady=10)
-
-        listbox = tk.Listbox(dialog)
+        listbox = tk.Listbox(dialog, relief="solid", borderwidth=1, highlightthickness=0)
         profiles = list_profiles()
         for p in profiles:
             listbox.insert(tk.END, p)
-        listbox.pack(fill="both", expand=True, padx=10, pady=5)
+        listbox.pack(fill="both", expand=True, padx=14, pady=4)
 
         def on_delete():
             selection = listbox.curselection()
@@ -1437,94 +1247,72 @@ class Presenter:
             if selection:
                 profile_name = profiles[selection[0]]
                 new_name = f"{profile_name}_copy"
-                # Load the profile and save with new name
                 profile_data = load_profile(profile_name)
                 save_profile(new_name, profile_data)
                 listbox.insert(tk.END, new_name)
                 profiles.append(new_name)
 
-        btn_frame = ttk.Frame(dialog)
-        btn_frame.pack(pady=10)
-        ttk.Button(btn_frame, text="Delete", command=on_delete).pack(side="left", padx=5)
-        ttk.Button(btn_frame, text="Duplicate", command=on_duplicate).pack(side="left", padx=5)
-        ttk.Button(btn_frame, text="Close", command=dialog.destroy).pack(side="left", padx=5)
+        bar = ttk.Frame(dialog)
+        bar.pack(side="bottom", fill="x", padx=14, pady=(6, 12))
+        ttk.Button(bar, text="Delete", style="App.TButton", command=on_delete).pack(side="left", padx=(0, 6))
+        ttk.Button(bar, text="Duplicate", style="App.TButton", command=on_duplicate).pack(side="left")
+        ttk.Button(bar, text="Close", style="Accent.TButton", command=dialog.destroy).pack(side="right")
+        self._center_dialog(dialog)
 
-    # === Source Management ===
-
+    # ---- source management ----
     def save_source(self):
-        """Save current database/page as a named source."""
-        from tkinter import simpledialog
-
         c = self.app.collect()
         url = c.get("database", "").strip()
         if not url:
             messagebox.showinfo("No Source", "Enter a database/page link first.")
             return
 
-        # Try to extract a nice default name
         default_name = extract_id_from_url(url) or "My Source"
-
         name = simpledialog.askstring("Save Source", "Enter source name:", initialvalue=default_name, parent=self.root)
         if not name:
             return
 
-        source_type = c.get("source_type", "Auto-detect")
         try:
-            add_source(name, url, source_type, pinned=False)
+            add_source(name, url, c.get("source_type", "Auto-detect"), pinned=False)
             messagebox.showinfo("Source Saved", f"Source '{name}' saved successfully.")
-            # Refresh the source dropdown if it exists
             self._refresh_source_dropdown()
         except Exception as e:
             messagebox.showerror("Error", f"Failed to save source: {e}")
 
     def load_source(self):
-        """Load a saved source."""
         sources = list_sources()
         if not sources:
             messagebox.showinfo("No Sources", "No sources found. Save a source first.")
             return
 
-        # Show dialog to select source
-        dialog = tk.Toplevel(self.root)
-        dialog.title("Load Source")
-        dialog.geometry("500x400")
-        dialog.transient(self.root)
-        dialog.grab_set()
+        dialog = self._create_dialog("Load Source", "520x420")
+        ttk.Label(dialog, text="Select a source to load:").pack(anchor="w", padx=14, pady=(12, 6))
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
-        ttk.Label(dialog, text="Select a source to load:").pack(pady=10)
-
-        # Create a listbox with source details
-        listbox = tk.Listbox(dialog)
+        listbox = tk.Listbox(dialog, relief="solid", borderwidth=1, highlightthickness=0)
         for s in sources:
             pin_mark = "📌 " if s.get("pinned") else ""
             src_type = s.get("source_type", "Auto-detect")
             url_preview = s.get("url", "")[:60]
             listbox.insert(tk.END, f"{pin_mark}{s['name']}  ({src_type})  {url_preview}")
-        listbox.pack(fill="both", expand=True, padx=10, pady=5)
+        listbox.pack(fill="both", expand=True, padx=14, pady=4)
 
         def on_load():
             selection = listbox.curselection()
             if selection:
-                source_name = sources[selection[0]]["name"]
-                self._load_source_file(source_name)
+                self._load_source_file(sources[selection[0]]["name"])
                 dialog.destroy()
 
-        btn_frame = ttk.Frame(dialog)
-        btn_frame.pack(pady=10)
-        ttk.Button(btn_frame, text="Load", command=on_load).pack(side="left", padx=5)
-        ttk.Button(btn_frame, text="Cancel", command=dialog.destroy).pack(side="left", padx=5)
-
+        listbox.bind("<Double-1>", lambda _e: on_load())
+        self._dialog_buttons(dialog, [("Cancel", dialog.destroy, False), ("Load", on_load, True)])
+        self._center_dialog(dialog)
         self.root.wait_window(dialog)
 
     def _load_source_file(self, source_name: str):
-        """Load a specific source."""
         try:
             src = get_source(source_name)
             if not src:
                 messagebox.showerror("Error", f"Source '{source_name}' not found.")
                 return
-
             self.app.V["database"].set(src.get("url", ""))
             self.app.V["source_type"].set(src.get("source_type", "Auto-detect"))
             messagebox.showinfo("Source Loaded", f"Source '{source_name}' loaded successfully.")
@@ -1533,55 +1321,51 @@ class Presenter:
             messagebox.showerror("Error", f"Failed to load source: {e}")
 
     def manage_sources(self):
-        """Open manage sources dialog."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title("Manage Sources")
-        dialog.geometry("600x450")
-        dialog.transient(self.root)
-        dialog.grab_set()
+        dialog = self._create_dialog("Manage Sources", "640x460")
+        ttk.Label(dialog, text="Saved Sources:").pack(anchor="w", padx=14, pady=(12, 6))
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
-        ttk.Label(dialog, text="Saved Sources:").pack(pady=10)
+        tree_frame = ttk.Frame(dialog)
+        tree_frame.pack(fill="both", expand=True, padx=14, pady=4)
 
-        # Create treeview for better display
         columns = ("name", "type", "url", "pinned")
-        tree = ttk.Treeview(dialog, columns=columns, show="headings", height=15)
-        tree.heading("name", text="Name")
-        tree.heading("type", text="Type")
-        tree.heading("url", text="URL / ID")
-        tree.heading("pinned", text="Pinned")
-        tree.column("name", width=150)
-        tree.column("type", width=100)
-        tree.column("url", width=250)
-        tree.column("pinned", width=60)
-        tree.pack(fill="both", expand=True, padx=10, pady=5)
+        tree = ttk.Treeview(tree_frame, columns=columns, show="headings", height=15)
+        for col, (text, width) in {
+            "name": ("Name", 160),
+            "type": ("Type", 100),
+            "url": ("URL / ID", 270),
+            "pinned": ("Pinned", 60),
+        }.items():
+            tree.heading(col, text=text)
+            tree.column(col, width=width)
+
+        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        tree.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
 
         def refresh_tree():
             for item in tree.get_children():
                 tree.delete(item)
-            sources = list_sources()
-            for s in sources:
+            for s in list_sources():
                 pin_mark = "📌" if s.get("pinned") else ""
                 tree.insert(
                     "",
                     "end",
                     values=(s.get("name", ""), s.get("source_type", "Auto-detect"), s.get("url", "")[:80], pin_mark),
                 )
+            self._refresh_source_dropdown()
 
         refresh_tree()
 
         def on_add():
-            from tkinter import simpledialog
-
             name = simpledialog.askstring("Add Source", "Enter source name:", parent=dialog)
             if not name:
                 return
             url = simpledialog.askstring("Add Source", "Enter Notion URL or ID:", parent=dialog)
             if not url:
                 return
-            source_type = "Auto-detect"
             try:
-                add_source(name, url, source_type, pinned=False)
+                add_source(name, url, "Auto-detect", pinned=False)
                 refresh_tree()
             except Exception as e:
                 messagebox.showerror("Error", f"Failed to add source: {e}")
@@ -1589,8 +1373,7 @@ class Presenter:
         def on_delete():
             selection = tree.selection()
             if selection:
-                item = tree.item(selection[0])
-                source_name = item["values"][0]
+                source_name = tree.item(selection[0])["values"][0]
                 if messagebox.askyesno("Delete Source", f"Delete source '{source_name}'?"):
                     delete_source(source_name)
                     refresh_tree()
@@ -1598,37 +1381,31 @@ class Presenter:
         def on_pin():
             selection = tree.selection()
             if selection:
-                item = tree.item(selection[0])
-                source_name = item["values"][0]
+                source_name = tree.item(selection[0])["values"][0]
                 toggle_pin(source_name)
                 refresh_tree()
 
-        btn_frame = ttk.Frame(dialog)
-        btn_frame.pack(pady=10)
-        ttk.Button(btn_frame, text="Add", command=on_add).pack(side="left", padx=5)
-        ttk.Button(btn_frame, text="Delete", command=on_delete).pack(side="left", padx=5)
-        ttk.Button(btn_frame, text="Pin/Unpin", command=on_pin).pack(side="left", padx=5)
-        ttk.Button(btn_frame, text="Close", command=dialog.destroy).pack(side="left", padx=5)
+        bar = ttk.Frame(dialog)
+        bar.pack(side="bottom", fill="x", padx=14, pady=(6, 12))
+        ttk.Button(bar, text="Add", style="App.TButton", command=on_add).pack(side="left", padx=(0, 6))
+        ttk.Button(bar, text="Delete", style="App.TButton", command=on_delete).pack(side="left", padx=(0, 6))
+        ttk.Button(bar, text="Pin/Unpin", style="App.TButton", command=on_pin).pack(side="left")
+        ttk.Button(bar, text="Close", style="Accent.TButton", command=dialog.destroy).pack(side="right")
+        self._center_dialog(dialog)
 
     def show_add_source_dialog(self):
-        """Show dialog to add a new database source."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title(_("add_source"))
-        dialog.transient(self.root)
-        dialog.grab_set()
-        dialog.geometry("400x200")
+        dialog = self._create_dialog(_("add_source"), "440x230", resizable=False)
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
+        form = ttk.Frame(dialog)
+        form.pack(fill="both", expand=True, padx=16, pady=(12, 4))
 
-        ttk.Label(dialog, text=_("add_source"), font=("", 10, "bold")).pack(pady=(10, 5))
-
+        ttk.Label(form, text="Source Name:").pack(anchor="w", pady=(4, 2))
         name_var = tk.StringVar()
-        ttk.Label(dialog, text=_("add_source")).pack(anchor="w", padx=20)
-        ttk.Entry(dialog, textvariable=name_var, width=40).pack(pady=5, padx=20)
+        ttk.Entry(form, textvariable=name_var).pack(fill="x", pady=(0, 8))
 
-        ttk.Label(dialog, text="Enter Notion URL or ID:").pack(anchor="w", padx=20)
+        ttk.Label(form, text="Notion URL or ID:").pack(anchor="w", pady=(4, 2))
         url_var = tk.StringVar()
-        ttk.Entry(dialog, textvariable=url_var, width=40).pack(pady=5, padx=20)
+        ttk.Entry(form, textvariable=url_var).pack(fill="x")
 
         def save_and_close():
             name = name_var.get().strip()
@@ -1638,27 +1415,22 @@ class Presenter:
                 return
             try:
                 add_source(name, url, "Auto-detect", pinned=False)
+                self._refresh_source_dropdown()
                 messagebox.showinfo("Added", f"Source '{name}' added successfully.")
                 dialog.destroy()
             except Exception as e:
                 messagebox.showerror("Error", f"Failed to add source: {e}")
 
-        btn_frame = ttk.Frame(dialog)
-        btn_frame.pack(pady=15)
-        ttk.Button(btn_frame, text=_("add_source"), command=save_and_close).pack(side="left", padx=5)
-        ttk.Button(btn_frame, text="Close", command=dialog.destroy).pack(side="left", padx=5)
-
+        self._dialog_buttons(dialog, [("Close", dialog.destroy, False), (_("add_source"), save_and_close, True)])
+        self._center_dialog(dialog)
         dialog.wait_window()
 
     def _refresh_source_dropdown(self):
-        """Refresh the source dropdown on the Source page if it exists."""
-        if hasattr(self.app, "source_combo"):
+        if hasattr(self.app, "source_combo") and self.app.source_combo.winfo_exists():
             sources = get_recent_sources(limit=20)
-            source_names = [s["name"] for s in sources]
-            self.app.source_combo.config(values=source_names)
+            self.app.source_combo.config(values=[s["name"] for s in sources])
 
     def export_settings(self):
-        """Export settings to a JSON file."""
         file_path = filedialog.asksaveasfilename(
             title="Export Settings",
             defaultextension=".json",
@@ -1666,15 +1438,13 @@ class Presenter:
         )
         if file_path:
             try:
-                c = self.app.collect()
                 with open(file_path, "w", encoding="utf-8") as f:
-                    json.dump(c, f, indent=2)
+                    json.dump(self.app.collect(), f, indent=2)
                 messagebox.showinfo("Exported", "Settings exported successfully.")
             except Exception as e:
                 messagebox.showerror("Error", f"Failed to export settings: {e}")
 
     def import_settings(self):
-        """Import settings from a JSON file."""
         file_path = filedialog.askopenfilename(
             title="Import Settings",
             filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
@@ -1694,11 +1464,7 @@ class Presenter:
                         elif isinstance(default, float):
                             self.app.V[key].set(float(val))
                         elif isinstance(default, list):
-                            # For list defaults (like 'sources'), store as JSON string
-                            if isinstance(val, list):
-                                self.app.V[key].set(json.dumps(val))
-                            else:
-                                self.app.V[key].set(str(val))
+                            self.app.V[key].set(json.dumps(val) if isinstance(val, list) else str(val))
                         else:
                             self.app.V[key].set(str(val))
 
@@ -1706,103 +1472,72 @@ class Presenter:
             except Exception as e:
                 messagebox.showerror("Error", f"Failed to import settings: {e}")
 
+    # ---- preferences dialog ----
     def show_preferences(self):
-        """Show preferences dialog with enhanced U5 Settings UX.
-
-        Features:
-        - Tooltips/? help on every option
-        - Inline validation for numeric/string fields
-        - Greyed-out options with reason
-        - Per-section reset & modified dot
-        - Settings search jump/highlight
-        - Upgraded font/color pickers
-        """
-        from pageout.gui.widgets import ToolTip
-
-        dialog = tk.Toplevel(self.root)
-        dialog.title(_("preferences"))
-        dialog.geometry("700x600")
-        dialog.transient(self.root)
-        dialog.grab_set()
-
-        # Store reference to track when dialog opens
+        dialog = self._create_dialog(_("preferences"), "700x600")
         self._preferences_dialog = dialog
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
-
-        # Track original values for reset functionality - capture at dialog open
         self._original_values = {}
         self._section_modified = {}
 
-        # Capture original values from V dict
         for key, var in self.app.V.items():
             if key in DEFAULTS:
                 default = DEFAULTS[key]
                 current = var.get()
-                # Convert to appropriate type for comparison
                 if isinstance(default, bool):
                     self._original_values[key] = bool(current)
                 elif isinstance(default, int):
-                    self._original_values[key] = int(current) if current else default
+                    self._original_values[key] = int(current) if current != "" else default
                 elif isinstance(default, float):
-                    self._original_values[key] = float(current) if current else default
+                    self._original_values[key] = float(current) if current != "" else default
                 else:
                     self._original_values[key] = str(current) if current else ""
 
-        # Main container with search bar
         main_frame = ttk.Frame(dialog)
-        main_frame.pack(fill="both", expand=True, padx=10, pady=10)
+        main_frame.pack(fill="both", expand=True, padx=14, pady=(12, 4))
 
-        # Search bar at top
+        # Search bar
         search_frame = ttk.Frame(main_frame)
-        search_frame.pack(fill="x", pady=(0, 5))
-        ttk.Label(search_frame, text=_("preferences_search"), font=("", 9, "bold")).pack(side="left", padx=(0, 5))
+        search_frame.pack(fill="x", pady=(0, 8))
+        ttk.Label(search_frame, text=_("preferences_search"), font=("", 9, "bold")).pack(side="left", padx=(0, 6))
         self.search_var = tk.StringVar()
-        search_entry = ttk.Entry(search_frame, textvariable=self.search_var, width=40)
+        self.search_var.trace_add("write", lambda *_a: self._on_search_change())
+        search_entry = ttk.Entry(search_frame, textvariable=self.search_var, width=36)
         search_entry.pack(side="left", fill="x", expand=True)
-        search_entry.bind("<<Modified>>", self._on_search_change)
-        search_entry.bind("<KeyRelease>", self._on_search_change)
-        clear_btn = ttk.Button(search_frame, text="✕", width=2, command=lambda: self._clear_search())
-        clear_btn.pack(side="left", padx=(5, 0))
+        ttk.Button(search_frame, text="✕", width=3, style="App.TButton", command=self._clear_search).pack(
+            side="left", padx=(6, 0)
+        )
 
-        # Search results indicator
         self.search_status = tk.StringVar()
-        ttk.Label(search_frame, textvariable=self.search_status, style="Hint.TLabel").pack(side="left", padx=(5, 0))
+        ttk.Label(search_frame, textvariable=self.search_status, style="Hint.TLabel").pack(side="left", padx=(8, 0))
 
-        # Notebook for tabs
         notebook = ttk.Notebook(main_frame)
-        notebook.pack(fill="both", expand=True, pady=(5, 0))
-        self._preferences_notebook = notebook  # Store for search navigation
+        notebook.pack(fill="both", expand=True)
+        self._preferences_notebook = notebook
 
-        # Dictionary to track tabs and sections
         self._tabs = {}
-        self._all_settings = []  # For search functionality
+        self._all_settings = []
 
         # ============ APPEARANCE TAB ============
         app_tab = ttk.Frame(notebook)
         notebook.add(app_tab, text=_("preferences_appearance"))
         self._tabs["appearance"] = app_tab
 
-        # Section: Accent Color
-        color_frame = ttk.LabelFrame(app_tab, text=" " + _("preferences_accent") + " ", padding=10)
-        color_frame.pack(fill="x", padx=10, pady=5)
+        color_frame = ttk.LabelFrame(app_tab, text=" " + _("preferences_accent") + " ", style="Group.TLabelframe")
+        color_frame.pack(fill="x", padx=12, pady=8)
         color_frame._section_key = "accent_color"
         color_frame._section_label = _("preferences_accent")
-
         self._section_modified["accent_color"] = False
 
         color_label = ttk.Label(color_frame, text=_("accent_color"), anchor="w")
         color_label.grid(row=0, column=0, sticky="w", pady=2)
         ToolTip(color_label, _("accent_color_help"))
 
-        # Custom color picker
         color_var = self.app.V["accent_color"]
-        color_entry = ttk.Entry(color_frame, textvariable=color_var, width=12)
-        color_entry.grid(row=0, column=1, sticky="w", pady=2, padx=(5, 0))
+        ttk.Entry(color_frame, textvariable=color_var, width=12).grid(row=0, column=1, sticky="w", pady=2, padx=(8, 0))
 
-        # Color swatch
         self.color_swatch = tk.Label(color_frame, width=4, relief="solid", borderwidth=1, bg=color_var.get())
-        self.color_swatch.grid(row=0, column=2, sticky="w", padx=(5, 0))
+        self.color_swatch.grid(row=0, column=2, sticky="w", padx=(6, 0), ipady=1)
 
         color_var.trace_add("write", lambda *_: self._update_color_swatch(color_var.get()))
         color_var.trace_add("write", lambda *_: self._mark_modified("accent_color"))
@@ -1814,62 +1549,64 @@ class Presenter:
                 self._update_color_swatch(color[1])
                 self._mark_modified("accent_color")
 
-        ttk.Button(color_frame, text="🎨", command=pick_color).grid(row=0, column=3, sticky="w", padx=(5, 0))
+        ttk.Button(color_frame, text="Choose…", style="App.TButton", command=pick_color).grid(
+            row=0, column=3, sticky="w", padx=(6, 0)
+        )
 
         # ============ BEHAVIOR TAB ============
         beh_tab = ttk.Frame(notebook)
         notebook.add(beh_tab, text=_("preferences_behavior"))
         self._tabs["behavior"] = beh_tab
 
-        # Section: Auto-save
-        auto_save_frame = ttk.LabelFrame(beh_tab, text=" " + _("preferences_auto_save_section") + " ", padding=10)
-        auto_save_frame.pack(fill="x", padx=10, pady=5)
+        auto_save_frame = ttk.LabelFrame(
+            beh_tab, text=" " + _("preferences_auto_save_section") + " ", style="Group.TLabelframe"
+        )
+        auto_save_frame.pack(fill="x", padx=12, pady=8)
         auto_save_frame._section_key = "prefs_auto_save"
         auto_save_frame._section_label = _("preferences_auto_save_section")
-
         self._section_modified["prefs_auto_save"] = False
 
         auto_save_var = self.app.V["prefs_auto_save"]
-        auto_save_cb = ttk.Checkbutton(auto_save_frame, text=_("prefs_auto_save"), variable=auto_save_var)
-        auto_save_cb.pack(anchor="w", pady=2)
-        auto_save_var.trace_add("write", lambda *_: self._mark_modified("prefs_auto_save"))
-
-        auto_save_label = ttk.Label(auto_save_frame, text=_("prefs_auto_save_help"), anchor="w", style="Hint.TLabel")
-        auto_save_label.pack(anchor="w", pady=(0, 2))
-
-        # Section: Window management
-        window_frame = ttk.LabelFrame(beh_tab, text=" " + _("preferences_window_section") + " ", padding=10)
-        window_frame.pack(fill="x", padx=10, pady=5)
-        window_frame._section_key = "window_management"
-        window_frame._section_label = _("preferences_window_section")
-
-        self._section_modified["window_management"] = False
-
-        ttk.Checkbutton(
-            window_frame, text=_("prefs_remember_window"), variable=self.app.V["prefs_remember_window"]
-        ).pack(anchor="w", pady=2)
-        ttk.Checkbutton(window_frame, text=_("prefs_confirm_exit"), variable=self.app.V["prefs_confirm_exit"]).pack(
+        self._dialog_checkbox(auto_save_frame, text=_("prefs_auto_save"), variable=auto_save_var).pack(
             anchor="w", pady=2
         )
-
-        ttk.Label(window_frame, text=_("window_management_help"), anchor="w", style="Hint.TLabel").pack(
-            anchor="w", pady=(0, 2)
+        auto_save_var.trace_add("write", lambda *_: self._mark_modified("prefs_auto_save"))
+        ttk.Label(auto_save_frame, text=_("prefs_auto_save_help"), anchor="w", style="Hint.TLabel").pack(
+            anchor="w", padx=(22, 0), pady=(0, 2)
         )
 
-        # Section: Tooltip delay
-        tooltip_frame = ttk.Frame(beh_tab)
-        tooltip_frame.pack(fill="x", padx=10, pady=(0, 10))
+        window_frame = ttk.LabelFrame(
+            beh_tab, text=" " + _("preferences_window_section") + " ", style="Group.TLabelframe"
+        )
+        window_frame.pack(fill="x", padx=12, pady=8)
+        window_frame._section_key = "window_management"
+        window_frame._section_label = _("preferences_window_section")
+        self._section_modified["window_management"] = False
 
+        rem_var = self.app.V["prefs_remember_window"]
+        conf_var = self.app.V["prefs_confirm_exit"]
+        self._dialog_checkbox(window_frame, text=_("prefs_remember_window"), variable=rem_var).pack(anchor="w", pady=2)
+        self._dialog_checkbox(window_frame, text=_("prefs_confirm_exit"), variable=conf_var).pack(anchor="w", pady=2)
+        rem_var.trace_add("write", lambda *_: self._mark_modified("window_management"))
+        conf_var.trace_add("write", lambda *_: self._mark_modified("window_management"))
+        ttk.Label(window_frame, text=_("window_management_help"), anchor="w", style="Hint.TLabel").pack(
+            anchor="w", padx=(22, 0), pady=(0, 2)
+        )
+
+        tooltip_frame = ttk.LabelFrame(beh_tab, text=" Tooltips ", style="Group.TLabelframe")
+        tooltip_frame.pack(fill="x", padx=12, pady=8)
+        tooltip_frame._section_key = "tooltip_delay"
+        tooltip_frame._section_label = "Tooltips"
         self._section_modified["tooltip_delay"] = False
 
-        ttk.Label(tooltip_frame, text=_("prefs_tooltip_delay"), anchor="w").pack(anchor="w", pady=2)
+        row_tt = ttk.Frame(tooltip_frame)
+        row_tt.pack(fill="x", pady=2)
+        ttk.Label(row_tt, text=_("prefs_tooltip_delay")).pack(side="left", padx=(0, 8))
         delay_var = self.app.V["prefs_tooltip_delay"]
-        delay_spin = ttk.Spinbox(tooltip_frame, from_=100, to=5000, increment=100, textvariable=delay_var, width=8)
-        delay_spin.pack(anchor="w", pady=2)
+        ttk.Spinbox(row_tt, from_=100, to=5000, increment=100, textvariable=delay_var, width=8).pack(side="left")
         delay_var.trace_add("write", lambda *_: self._mark_modified("tooltip_delay"))
-
         ttk.Label(tooltip_frame, text=_("tooltip_delay_help"), anchor="w", style="Hint.TLabel").pack(
-            anchor="w", pady=(0, 2)
+            anchor="w", pady=(2, 0)
         )
 
         # ============ SHORTCUTS TAB ============
@@ -1877,9 +1614,10 @@ class Presenter:
         notebook.add(shortcuts_tab, text=_("preferences_shortcuts"))
         self._tabs["shortcuts"] = shortcuts_tab
 
-        # Section: Main shortcuts
-        main_shortcuts = ttk.LabelFrame(shortcuts_tab, text=" " + _("preferences_main_shortcuts") + " ", padding=10)
-        main_shortcuts.pack(fill="x", padx=10, pady=5)
+        main_shortcuts = ttk.LabelFrame(
+            shortcuts_tab, text=" " + _("preferences_main_shortcuts") + " ", style="Group.TLabelframe"
+        )
+        main_shortcuts.pack(fill="x", padx=12, pady=8)
 
         shortcuts_data = [
             (_("shortcut_export"), "Ctrl+E", _("shortcut_export_help")),
@@ -1892,113 +1630,79 @@ class Presenter:
         ]
 
         for i, (name, key, help_text) in enumerate(shortcuts_data):
-            ttk.Label(main_shortcuts, text=f"{key}").grid(row=i, column=0, sticky="w", padx=10, pady=2)
+            ttk.Label(main_shortcuts, text=key, font=("Consolas", 9, "bold")).grid(
+                row=i, column=0, sticky="w", padx=(4, 12), pady=3
+            )
             ttk.Label(main_shortcuts, text=name, font=("", 9, "bold")).grid(
-                row=i, column=1, sticky="w", padx=10, pady=2
+                row=i, column=1, sticky="w", padx=(0, 12), pady=3
             )
-            ttk.Label(main_shortcuts, text=help_text, style="Hint.TLabel").grid(
-                row=i, column=2, sticky="w", padx=5, pady=2
-            )
+            ttk.Label(main_shortcuts, text=help_text, style="Hint.TLabel").grid(row=i, column=2, sticky="w", pady=3)
 
-        # ============ RESET & APPLY BUTTONS ============
-        # Reset all sections tracked
-        reset_all_btn = ttk.Button(dialog, text=_("preferences_reset_all"), command=self._reset_all_preferences)
-        reset_all_btn.pack(side="left", padx=(0, 5))
+        # ============ BOTTOM ACTION BAR ============
+        btn_bar = ttk.Frame(dialog)
+        btn_bar.pack(side="bottom", fill="x", padx=14, pady=(6, 12))
+        ttk.Button(
+            btn_bar, text=_("preferences_reset_all"), style="App.TButton", command=self._reset_all_preferences
+        ).pack(side="left")
+        ttk.Button(
+            btn_bar, text=_("preferences_ok"), style="Accent.TButton", command=lambda: self._apply_preferences(dialog)
+        ).pack(side="right", padx=(6, 0))
+        ttk.Button(
+            btn_bar,
+            text=_("preferences_cancel"),
+            style="App.TButton",
+            command=lambda: self._cancel_preferences(dialog),
+        ).pack(side="right")
 
-        # Cancel button (reverts changes)
-        cancel_btn = ttk.Button(dialog, text=_("preferences_cancel"), command=lambda: self._cancel_preferences(dialog))
-        cancel_btn.pack(side="left", padx=(0, 5))
-
-        # Apply/OK button
-        ok_btn = ttk.Button(dialog, text=_("preferences_ok"), command=lambda: self._apply_preferences(dialog))
-        ok_btn.pack(side="right", padx=5)
-
-        # Register settings for search
         self._register_settings_for_search()
+        self._center_dialog(dialog)
 
     def _update_modified_indicator(self):
-        """Update modified indicator dots on section headers."""
         if not hasattr(self, "_tabs"):
             return
-        for tab_name, tab_frame in self._tabs.items():
-            # Find section headers in the tab
+        for _tab_name, tab_frame in self._tabs.items():
             for item in tab_frame.winfo_children():
-                if hasattr(item, "_section_key"):
+                if hasattr(item, "_section_key") and hasattr(item, "_section_label"):
                     is_modified = self._section_modified.get(item._section_key, False)
-                    # In LabelFrame, we need to update the text
-                    if hasattr(item, "_section_label"):
-                        if is_modified:
-                            item.config(text=" " + item._section_label + " ● ")
-                        else:
-                            item.config(text=" " + item._section_label + " ")
+                    suffix = " ● " if is_modified else " "
+                    item.config(text=" " + item._section_label + suffix)
 
     def _mark_modified(self, section_key):
-        """Mark a section as modified."""
         self._section_modified[section_key] = True
         self._update_modified_indicator()
 
-    def _on_search_change(self, event):
-        """Handle search input and highlight matching results."""
+    def _on_search_change(self):
         query = self.search_var.get().strip().lower()
         if query:
             self._highlight_search_results(query)
             count = len([s for s in self._all_settings if query in s["name"].lower() or query in s["tooltip"].lower()])
-            self.search_status.config(text=f"Found {count} setting(s)")
+            self.search_status.set(f"Found {count} setting(s)")
         else:
-            self.search_status.config(text="")
+            self.search_status.set("")
 
     def _clear_search(self):
-        """Clear the search bar."""
         self.search_var.set("")
-        self.search_status.config(text="")
-        self._highlight_search_results("")
+        self.search_status.set("")
 
     def _update_color_swatch(self, color):
-        """Update the color swatch display."""
         try:
             self.color_swatch.config(bg=color)
         except Exception:
             pass
 
     def _highlight_search_results(self, query):
-        """Highlight settings matching the search query by updating visibility and scrolling."""
-        # Store search query for later use
-        self._search_query = query.strip().lower() if query else ""
-
-        if not self._search_query:
-            # Show all settings by ensuring all frames are visible
-            for section in getattr(self, "_all_settings", []):
-                key = section.get("widget_key")
-                if key and key in self.app.V:
-                    # Reset any search highlighting
-                    pass
-            return
-
-        # Find matching settings and scroll to first match
         matches = [
             s
             for s in getattr(self, "_all_settings", [])
-            if self._search_query in s.get("name", "").lower() or self._search_query in s.get("tooltip", "").lower()
+            if query in s.get("name", "").lower() or query in s.get("tooltip", "").lower()
         ]
-
         if matches:
-            # Focus on the first matching setting's widget
-            first_match = matches[0]
-            widget_key = first_match.get("widget_key")
-            tab = first_match.get("tab")
-
-            if widget_key and hasattr(self.app, "V"):
-                # The setting exists, ensure its tab is selected
-                if tab and tab in self._tabs:
-                    notebook = getattr(self, "_preferences_notebook", None)
-                    if notebook:
-                        notebook.select(self._tabs[tab])
-
-                # Mark as searched in settings dict
-                self._search_matches = matches
+            tab = matches[0].get("tab")
+            notebook = getattr(self, "_preferences_notebook", None)
+            if tab and tab in self._tabs and notebook:
+                notebook.select(self._tabs[tab])
 
     def _register_settings_for_search(self):
-        """Register all settings for search functionality with proper widget references."""
         self._all_settings = [
             {
                 "name": _("accent_color"),
@@ -2033,33 +1737,20 @@ class Presenter:
         ]
 
     def _reset_all_preferences(self):
-        """Reset all preferences to defaults."""
         if not messagebox.askyesno(_("preferences_reset"), _("preferences_reset_confirm")):
             return
-        import json
-
         for key, default in DEFAULTS.items():
             if key in self.app.V:
-                if isinstance(default, bool):
-                    self.app.V[key].set(default)
-                elif isinstance(default, int):
-                    self.app.V[key].set(default)
-                elif isinstance(default, float):
-                    self.app.V[key].set(default)
-                elif isinstance(default, list):
-                    # For list defaults (like 'sources'), store as JSON string
+                if isinstance(default, list):
                     self.app.V[key].set(json.dumps(default))
                 else:
-                    self.app.V[key].set(str(default) if default else "")
+                    self.app.V[key].set(default)
         for key in self._section_modified:
             self._section_modified[key] = False
+        self._update_modified_indicator()
         messagebox.showinfo(_("preferences_reset"), _("preferences_reset_done"))
 
     def _cancel_preferences(self, dialog):
-        """Cancel preferences dialog, reverting all changes."""
-        # Revert to original values
-        import json
-
         for key, val in self._original_values.items():
             if key in self.app.V:
                 default = DEFAULTS.get(key, "")
@@ -2070,30 +1761,22 @@ class Presenter:
                 elif isinstance(default, float):
                     self.app.V[key].set(float(val))
                 elif isinstance(default, list):
-                    # For list defaults, restore from original values
-                    if isinstance(val, list):
-                        self.app.V[key].set(json.dumps(val))
-                    else:
-                        self.app.V[key].set(str(val))
+                    self.app.V[key].set(json.dumps(val) if isinstance(val, list) else str(val))
                 else:
                     self.app.V[key].set(str(val))
         dialog.destroy()
 
     def _apply_preferences(self, dialog):
-        """Apply preferences and save config."""
         self.save_config()
         messagebox.showinfo(_("preferences_applied"), _("preferences_applied_msg"))
         dialog.destroy()
 
+    # ---- help, about, onboarding & diagnostics ----
     def show_shortcuts(self):
-        """Show keyboard shortcuts dialog."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title(_("menu_shortcuts"))
-        dialog.geometry("400x350")
-        dialog.transient(self.root)
-        dialog.grab_set()
+        dialog = self._create_dialog(_("menu_shortcuts"), "440x360", resizable=False)
 
-        ttk = __import__("tkinter.ttk", fromlist=["*"])
+        grid = ttk.Frame(dialog)
+        grid.pack(fill="both", expand=True, padx=16, pady=(12, 4))
 
         shortcuts = [
             ("Export", "Ctrl+E", "Start export"),
@@ -2109,101 +1792,74 @@ class Presenter:
         ]
 
         for i, (name, key, desc) in enumerate(shortcuts):
-            ttk.Label(dialog, text=f"{key}").grid(row=i, column=0, sticky="w", padx=15, pady=3)
-            ttk.Label(dialog, text=name, font=("", 9, "bold")).grid(row=i, column=1, sticky="w", padx=10, pady=3)
-            ttk.Label(dialog, text=desc, style="Hint.TLabel").grid(row=i, column=2, sticky="w", padx=10, pady=3)
+            ttk.Label(grid, text=key, font=("Consolas", 9, "bold")).grid(row=i, column=0, sticky="w", padx=(0, 12), pady=3)
+            ttk.Label(grid, text=name, font=("", 9, "bold")).grid(row=i, column=1, sticky="w", padx=(0, 12), pady=3)
+            ttk.Label(grid, text=desc, style="Hint.TLabel").grid(row=i, column=2, sticky="w", pady=3)
 
-        ttk.Button(dialog, text="OK", command=dialog.destroy).pack(pady=15)
+        self._dialog_buttons(dialog, [("OK", dialog.destroy, True)])
+        self._center_dialog(dialog)
 
     def show_about(self):
-        """Show about dialog with app icon."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title(_("about_title"))
-        dialog.transient(self.root)
-        dialog.grab_set()
-        dialog.resizable(False, False)
+        dialog = self._create_dialog(_("about_title"), resizable=False)
 
-        # Get icon from app's window (already set in App.__init__)
-        icon_img = None
-        try:
-            # Use the app's already-loaded icon
-            if hasattr(self.app.root, "_icon_ref") and self.app.root._icon_ref:
-                icon_img = self.app.root._icon_ref
-        except Exception:
-            pass
+        body = ttk.Frame(dialog)
+        body.pack(fill="both", expand=True, padx=18, pady=(16, 6))
 
-        # Build content using pack
-        icon_frame = ttk.Frame(dialog)
-        icon_frame.pack(side="left", padx=15, pady=15)
-
+        icon_img = getattr(self.app.root, "_icon_ref", None)
+        icon_frame = ttk.Frame(body)
+        icon_frame.pack(side="left", padx=(0, 16), anchor="n")
         if icon_img:
             ttk.Label(icon_frame, image=icon_img).pack()
         else:
             ttk.Label(icon_frame, text="📄", font=("Segoe UI", 32)).pack()
 
-        content = ttk.Frame(dialog)
-        content.pack(side="left", fill="both", expand=True, padx=(0, 15), pady=15)
+        content = ttk.Frame(body)
+        content.pack(side="left", fill="both", expand=True)
 
-        ttk.Label(content, text=f"{APP_NAME}\n{APP_VERSION} ({APP_STAGE})", font=("", 12, "bold")).pack(
-            anchor="w", pady=(0, 10)
+        ttk.Label(content, text=f"{APP_NAME}  {APP_VERSION} ({APP_STAGE})", font=("", 12, "bold")).pack(
+            anchor="w", pady=(0, 8)
         )
-        ttk.Label(content, text=_("about_description"), font=("", 10)).pack(anchor="w", pady=(0, 8))
-        ttk.Label(content, text=_("about_author"), font=("", 9), foreground="#6b7280").pack(anchor="w", pady=(0, 4))
-        ttk.Label(content, text=_("about_license"), font=("", 9), foreground="#6b7280").pack(anchor="w", pady=(0, 4))
-        ttk.Label(content, text=_("about_copyright"), font=("", 9), foreground="#6b7280").pack(anchor="w", pady=(0, 4))
+        ttk.Label(content, text=_("about_description"), font=("", 10), wraplength=340).pack(anchor="w", pady=(0, 8))
+        ttk.Label(content, text=_("about_author"), style="Hint.TLabel").pack(anchor="w", pady=(0, 3))
+        ttk.Label(content, text=_("about_license"), style="Hint.TLabel").pack(anchor="w", pady=(0, 3))
+        ttk.Label(content, text=_("about_copyright"), style="Hint.TLabel").pack(anchor="w")
 
-        ttk.Button(dialog, text="OK", command=dialog.destroy).pack(pady=(0, 15))
-
-        # Center over parent
-        dialog.update_idletasks()
-        x = self.root.winfo_rootx() + self.root.winfo_width() // 2 - dialog.winfo_width() // 2
-        y = self.root.winfo_rooty() + self.root.winfo_height() // 2 - dialog.winfo_height() // 2
-        dialog.geometry(f"+{max(20, x)}+{max(20, y)}")
+        self._dialog_buttons(dialog, [("OK", dialog.destroy, True)])
+        self._center_dialog(dialog)
 
     def show_onboarding_wizard(self):
-        """Show first-run onboarding wizard."""
         if not self.app.cfg0.get("first_run_complete", False):
-            dialog = tk.Toplevel(self.root)
-            dialog.title(_("onboarding_welcome"))
-            dialog.transient(self.root)
-            dialog.grab_set()
-            dialog.geometry("520x420")
-            dialog.resizable(False, False)
+            dialog = self._create_dialog(_("onboarding_welcome"), "520x380", resizable=False)
 
-            # Step tracking
             self._onboarding_step = tk.IntVar(value=1)
             self._current_dialog = dialog
-
-            # Build content for each step using pack
             self._build_onboarding_content(dialog)
 
-            # Navigation buttons frame (at bottom)
             nav_frame = ttk.Frame(dialog)
-            nav_frame.pack(side="bottom", fill="x", padx=20, pady=10)
+            nav_frame.pack(side="bottom", fill="x", padx=16, pady=(6, 12))
 
-            self._back_btn = ttk.Button(nav_frame, text=_("onboarding_back"), command=self._onboarding_back)
-            self._next_btn = ttk.Button(nav_frame, text=_("onboarding_next"), command=self._onboarding_next)
-            self._finish_btn = ttk.Button(nav_frame, text=_("onboarding_finish"), command=self._onboarding_finish)
-            self._cancel_btn = ttk.Button(nav_frame, text=_("onboarding_cancel"), command=dialog.destroy)
+            self._back_btn = ttk.Button(
+                nav_frame, text=_("onboarding_back"), style="App.TButton", command=self._onboarding_back
+            )
+            self._next_btn = ttk.Button(
+                nav_frame, text=_("onboarding_next"), style="Accent.TButton", command=self._onboarding_next
+            )
+            self._finish_btn = ttk.Button(
+                nav_frame, text=_("onboarding_finish"), style="Accent.TButton", command=self._onboarding_finish
+            )
+            self._cancel_btn = ttk.Button(
+                nav_frame, text=_("onboarding_cancel"), style="App.TButton", command=dialog.destroy
+            )
 
-            # Refresh initial step
             self._refresh_onboarding_step()
-
-            # Center over parent
-            dialog.update_idletasks()
-            x = self.root.winfo_rootx() + self.root.winfo_width() // 2 - dialog.winfo_width() // 2
-            y = self.root.winfo_rooty() + self.root.winfo_height() // 2 - dialog.winfo_height() // 2
-            dialog.geometry(f"+{max(20, x)}+{max(20, y)}")
+            self._center_dialog(dialog)
         else:
             messagebox.showinfo(_("first_run_complete"), "✅ " + _("first_run_complete"))
 
     def _build_onboarding_content(self, dialog):
-        """Build the onboarding dialog content using pack geometry."""
-        # Content frame that will hold all step frames
         self._content_frame = ttk.Frame(dialog)
-        self._content_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        self._content_frame.pack(fill="both", expand=True, padx=18, pady=(16, 4))
 
-        # Welcome frame
         self._welcome_frame = ttk.Frame(self._content_frame)
         ttk.Label(self._welcome_frame, text=_("onboarding_welcome"), font=("", 14, "bold")).pack(
             anchor="w", pady=(0, 10)
@@ -2212,10 +1868,9 @@ class Presenter:
             anchor="w"
         )
 
-        # Step 1: Token
         self._token_frame = ttk.Frame(self._content_frame)
         ttk.Label(self._token_frame, text=_("onboarding_token_label"), font=("", 11, "bold")).pack(
-            anchor="w", pady=(0, 5)
+            anchor="w", pady=(0, 6)
         )
         self.token_entry = ttk.Entry(self._token_frame, width=45)
         self.token_entry.pack(fill="x", pady=(0, 10))
@@ -2224,34 +1879,27 @@ class Presenter:
             anchor="w"
         )
 
-        # Step 2: Output folder
         self._folder_frame = ttk.Frame(self._content_frame)
+        ttk.Label(self._folder_frame, text=_("onboarding_output_folder"), font=("", 11, "bold")).pack(
+            anchor="w", pady=(0, 6)
+        )
         folder_row = ttk.Frame(self._folder_frame)
         folder_row.pack(fill="x", pady=(0, 10))
-        ttk.Label(folder_row, text=_("onboarding_output_folder"), font=("", 11, "bold")).pack(side="left", anchor="w")
         save_dir_var = self.app.V.get("save_dir", tk.StringVar(value=""))
         self.folder_entry = ttk.Entry(folder_row, textvariable=save_dir_var, width=40)
-        self.folder_entry.pack(side="left", fill="x", expand=True, padx=(10, 0))
-        browse_btn = ttk.Button(folder_row, text=_("onboarding_browse"), command=self._browse_output_folder)
-        browse_btn.pack(side="left", padx=(4, 0))
+        self.folder_entry.pack(side="left", fill="x", expand=True)
+        ttk.Button(
+            folder_row, text=_("onboarding_browse"), style="App.TButton", command=self._browse_output_folder
+        ).pack(side="left", padx=(6, 0))
         ttk.Label(
             self._folder_frame, text=_("onboarding_output_folder_desc"), style="Hint.TLabel", wraplength=480
         ).pack(anchor="w")
 
-        # Hide all frames initially
-        self._welcome_frame.pack_forget()
-        self._token_frame.pack_forget()
-        self._folder_frame.pack_forget()
-
     def _refresh_onboarding_step(self):
-        """Refresh the onboarding dialog based on current step using pack."""
         step = self._onboarding_step.get()
-
-        # Hide all frames
-        for f in [self._welcome_frame, self._token_frame, self._folder_frame]:
+        for f in (self._welcome_frame, self._token_frame, self._folder_frame):
             f.pack_forget()
 
-        # Show current step frame
         if step == 1:
             self._welcome_frame.pack(fill="both", expand=True)
         elif step == 2:
@@ -2259,96 +1907,69 @@ class Presenter:
         elif step == 3:
             self._folder_frame.pack(fill="both", expand=True)
 
-        # Update navigation buttons
         self._update_nav_buttons(step)
 
     def _update_nav_buttons(self, step=None):
-        """Update navigation button visibility."""
         step = step or self._onboarding_step.get()
-        # Show/hide buttons based on step
+        for btn in (self._back_btn, self._next_btn, self._finish_btn, self._cancel_btn):
+            btn.pack_forget()
+
+        self._cancel_btn.pack(side="left")
         if step == 1:
-            self._back_btn.pack_forget()
-            self._next_btn.pack(side="left", padx=5)
-            self._finish_btn.pack_forget()
-            self._cancel_btn.pack(side="right", padx=5)
+            self._next_btn.pack(side="right")
         elif step == 2:
-            self._back_btn.pack(side="left", padx=5)
-            self._next_btn.pack(side="left", padx=5)
-            self._finish_btn.pack_forget()
-            self._cancel_btn.pack(side="right", padx=5)
+            self._next_btn.pack(side="right", padx=(6, 0))
+            self._back_btn.pack(side="right")
         elif step == 3:
-            self._back_btn.pack(side="left", padx=5)
-            self._next_btn.pack_forget()
-            self._finish_btn.pack(side="left", padx=5)
-            self._cancel_btn.pack(side="right", padx=5)
+            self._finish_btn.pack(side="right", padx=(6, 0))
+            self._back_btn.pack(side="right")
 
     def _browse_output_folder(self):
-        """Browse for output folder."""
-        folder = filedialog.askdirectory(initialdir=self.app.V.get("save_dir", ""))
-        if folder:
-            self.app.V.get("save_dir").set(folder) if "save_dir" in self.app.V else None
+        initial = self.app.V["save_dir"].get() if "save_dir" in self.app.V else ""
+        folder = filedialog.askdirectory(initialdir=initial)
+        if folder and "save_dir" in self.app.V:
+            self.app.V["save_dir"].set(folder)
 
     def _onboarding_back(self):
-        """Go to previous step."""
         current = self._onboarding_step.get()
         if current > 1:
             self._onboarding_step.set(current - 1)
             self._refresh_onboarding_step()
 
     def _onboarding_next(self):
-        """Go to next step."""
         current = self._onboarding_step.get()
         if current < 3:
             self._onboarding_step.set(current + 1)
             self._refresh_onboarding_step()
 
     def _onboarding_finish(self):
-        """Complete onboarding and close dialog."""
         token = self.token_entry.get().strip()
         if token:
             self.app.V["token"].set(token)
-
-        # Update cfg0 and persist token to config
         self.app.cfg0["token"] = token
-
-        # Mark as complete in config
         self.app.V["first_run_complete"].set(True)
         self.app.cfg0["first_run_complete"] = True
-
-        # Save the config to persist the changes
-        save_config(self.app.cfg0)
-
+        save_config(self.app.collect())
         self._current_dialog.destroy()
         messagebox.showinfo("✅ " + _("first_run_complete"), _("first_run_complete"))
 
     def check_my_setup(self):
-        """Run system diagnostics and show results."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title(_("check_setup_title"))
-        dialog.transient(self.root)
-        dialog.grab_set()
-        dialog.geometry("560x520")
-        dialog.resizable(True, True)
-
-        # Store results for copy function
+        dialog = self._create_dialog(_("check_setup_title"), "620x520")
         self._diagnostics_results = None
 
-        ttk.Label(dialog, text=_("check_setup_desc"), style="Hint.TLabel").pack(anchor="w", padx=15, pady=(10, 5))
+        ttk.Label(dialog, text=_("check_setup_desc"), style="Hint.TLabel").pack(anchor="w", padx=14, pady=(12, 6))
 
-        # Results frame
         results_frame = ttk.Frame(dialog)
-        results_frame.pack(fill="both", expand=True, padx=15, pady=5)
+        results_frame.pack(fill="both", expand=True, padx=14, pady=4)
 
-        # Treeview for results
         tree = ttk.Treeview(results_frame, columns=("status", "message", "detail"), show="tree headings", height=12)
         tree.heading("#0", text=_("Check"))
         tree.heading("#1", text="Status")
         tree.heading("#2", text=_("diag_message"))
         tree.column("#0", width=200, anchor="w")
-        tree.column("#1", width=80, anchor="center")
+        tree.column("#1", width=85, anchor="center")
         tree.column("#2", width=300, anchor="w")
 
-        # Status tags
         tree.tag_configure("ok", foreground="#16a34a")
         tree.tag_configure("warning", foreground="#d97706")
         tree.tag_configure("error", foreground="#dc2626")
@@ -2356,86 +1977,72 @@ class Presenter:
 
         vsb = ttk.Scrollbar(results_frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=vsb.set)
-
         tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
 
-        # Status bar
-        status_var = tk.StringVar(value=_("check_setup_running"))
-        status_bar = ttk.Label(dialog, textvariable=status_var, style="Hint.TLabel")
-        status_bar.pack(side="bottom", fill="x", padx=5, pady=2)
-
-        # Button frame
         btn_frame = ttk.Frame(dialog)
+        btn_frame.pack(side="bottom", fill="x", padx=14, pady=(6, 12))
+        ttk.Button(
+            btn_frame, text=_("check_setup_copy"), style="App.TButton", command=self._copy_diagnostics_to_clipboard
+        ).pack(side="left")
+        ttk.Button(btn_frame, text="OK", style="Accent.TButton", command=dialog.destroy).pack(side="right")
 
-        copy_btn = ttk.Button(btn_frame, text=_("check_setup_copy"), command=self._copy_diagnostics_to_clipboard)
-        copy_btn.pack(side="left", padx=5, pady=5)
-
-        ttk.Button(btn_frame, text="OK", command=dialog.destroy).pack(side="right", padx=5, pady=5)
-        btn_frame.pack(side="bottom", fill="x", padx=5, pady=5)
-
-        # Run diagnostics in background
         def run_and_populate():
+            if not tree.winfo_exists():
+                return
             tree.delete(*tree.get_children())
-
-            results = run_diagnostics(self.app.cfg0)
+            results = run_diagnostics(self.app.collect())
             self._diagnostics_results = results
 
             for r in results:
                 status = r.get("status", "INFO")
                 detail = r.get("detail", "")
-                tags = [status.lower()]
-
                 item = tree.insert(
-                    "", "end", text=r.get("name", "Check"), values=(status, r.get("message", ""), detail), tags=tags
+                    "",
+                    "end",
+                    text=r.get("name", "Check"),
+                    values=(status, r.get("message", ""), detail),
+                    tags=[status.lower()],
                 )
-
-                # Expand detail for errors/warnings
                 if status in ("ERROR", "WARNING"):
                     tree.item(item, open=True)
 
             dialog.title(f"{_('check_setup_title')} - {_('check_setup_done')}")
 
-        # Start diagnostics
-        tree.insert("", "end", text=_("check_setup_running"), values=(_("check_setup_running", "", "")))
+        tree.insert("", "end", text=_("check_setup_running"), values=(_("check_setup_running"), "", ""))
+        self._center_dialog(dialog)
         dialog.after(100, run_and_populate)
 
     def _copy_diagnostics_to_clipboard(self):
-        """Copy diagnostics results to clipboard with redaction."""
         results = self._diagnostics_results
         if not results:
             messagebox.showinfo(_("check_setup_copy"), _("check_setup_copy_no_data"))
             return
 
-        # Build the text with redaction
+        token = self.app.V["token"].get() if "token" in self.app.V else self.app.cfg0.get("token", "")
+        secrets = [token] if token else []
+
         lines = []
         for r in results:
             name = r.get("name", "Unknown")
             status = r.get("status", "INFO")
             message = r.get("message", "")
-            detail = r.get("detail", "")
-
-            # Redact secrets from detail
-            detail = redact(detail, self.app.cfg0.get("token", ""))
-
+            detail = redact(r.get("detail", ""), secrets)
             lines.append(f"{name}: {status}")
             lines.append(f"  {message}")
             if detail:
                 lines.append(f"  Detail: {detail}")
             lines.append("")
 
-        text_to_copy = "\n".join(lines)
-
         try:
             self.root.clipboard_clear()
-            self.root.clipboard_append(text_to_copy)
-            self.root.update()  # Required on some platforms
+            self.root.clipboard_append("\n".join(lines))
+            self.root.update()
             messagebox.showinfo(_("check_setup_copy"), _("check_setup_copy_success"))
         except Exception as e:
             messagebox.showerror(_("check_setup_copy"), f"{_('check_setup_copy')}: {e}")
 
     def validate_settings(self):
-        """Validate current settings."""
         try:
             c = self.app.collect()
         except Exception:
@@ -2450,7 +2057,7 @@ class Presenter:
         if not c.get("save_dir", "").strip():
             errors.append("• Output folder is required")
 
-        formats = [k for k in ["pdf", "html", "md", "txt", "docx", "json", "images"] if c.get(f"fmt_{k}")]
+        formats = [k for k in ("pdf", "html", "md", "txt", "docx", "json", "images") if c.get(f"fmt_{k}")]
         if not formats:
             errors.append("• At least one export format must be selected")
 
@@ -2460,7 +2067,6 @@ class Presenter:
             messagebox.showinfo("Validation Passed", "All settings are valid!")
 
     def clear_cache(self):
-        """Clear export cache."""
         cache_file = os.path.join(CONFIG_DIR, "export_cache.json")
         try:
             if os.path.exists(cache_file):
@@ -2471,41 +2077,39 @@ class Presenter:
         except Exception as e:
             messagebox.showerror("Error", f"Failed to clear cache: {e}")
 
-    # Window geometry persistence
+    # ---- window geometry persistence ----
     def _get_geometry_file(self) -> str:
-        """Get path to window geometry file."""
         return os.path.join(CONFIG_DIR, "window_geometry.json")
 
     def _save_window_geometry(self):
-        """Save window geometry to file."""
-        if not self.prefs_remember_window.get() if hasattr(self, "prefs_remember_window") else True:
+        rem_var = self.app.V.get("prefs_remember_window")
+        if rem_var and not rem_var.get():
             return
         try:
+            os.makedirs(CONFIG_DIR, exist_ok=True)
             geom = {
                 "geometry": self.root.geometry(),
                 "state": self.root.state(),
             }
-            with open(self._get_geometry_file(), "w") as f:
+            with open(self._get_geometry_file(), "w", encoding="utf-8") as f:
                 json.dump(geom, f)
         except Exception:
             pass
 
     def _load_window_geometry(self):
-        """Load window geometry from file."""
         try:
-            with open(self._get_geometry_file(), "r") as f:
-                geom = json.load(f)
-            self._window_geometry = geom
+            with open(self._get_geometry_file(), "r", encoding="utf-8") as f:
+                self._window_geometry = json.load(f)
         except Exception:
             self._window_geometry = None
 
     def apply_window_geometry(self):
-        """Apply saved window geometry."""
         if self._window_geometry:
             try:
-                self.root.geometry(self._window_geometry.get("geometry", ""))
-                state = self._window_geometry.get("state", "normal")
-                if state == "zoomed":
+                geom = self._window_geometry.get("geometry", "")
+                if geom:
+                    self.root.geometry(geom)
+                if self._window_geometry.get("state", "normal") == "zoomed":
                     self.root.state("zoomed")
             except Exception:
                 pass

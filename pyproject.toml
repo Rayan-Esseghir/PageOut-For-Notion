@@ -1,6 +1,6 @@
 [project]
 name = "pageout"
-version = "1.0.0rc4"
+version = "1.0.0release1"
 description = "Export Notion pages to PDF, HTML, Markdown, Text, Word, JSON and images"
 readme = "README.md"
 requires-python = ">=3.10"

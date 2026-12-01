@@ -1,3 +1,4 @@
+import traceback
 """Export Queue: manage background export jobs with persistence."""
 
 import json
@@ -31,6 +32,9 @@ class JobPriority(Enum):
 
 @dataclass
 class ExportJob:
+    def __lt__(self, other):
+        return getattr(self, 'id', '') < getattr(other, 'id', '')
+
     """A single export job in the queue."""
 
     id: str
@@ -276,9 +280,11 @@ class ExportQueue:
         # on exit if there are running jobs
         for t in list(self._executor._threads):
             t.daemon = True
-        self._executor.submit(self._process_queue)
+        threading.Thread(target=self._process_queue, name="ExportQueueDispatcher", daemon=True).start()
 
     def stop_processing(self, wait: bool = True):
+        if threading.current_thread() is threading.main_thread():
+            wait = False
         """Stop the queue processor."""
         if self._executor:
             # Cancel running job
@@ -300,6 +306,11 @@ class ExportQueue:
                     job = pending[0]
                     self._running_job_id = job.id
                     job.status = JobStatus.RUNNING
+                    if getattr(self, "log_callback", None):
+                        try:
+                            self.log_callback(job.id, "Starting export...")
+                        except Exception:
+                            pass
                     job.started_at = datetime.now().isoformat()
                     job.message = "Starting..."
                     self._save()
@@ -379,6 +390,9 @@ class ExportQueue:
             job.message = "Cancelled"
             job.completed_at = datetime.now().isoformat()
         except Exception as e:
+            tb = traceback.format_exc()
+            if self.on_log:
+                self.on_log(job.id, tb.strip())
             job.status = JobStatus.FAILED
             job.error = str(e)
             job.message = f"Error: {e}"
@@ -391,9 +405,9 @@ class ExportQueue:
                 self._cancel_flags.pop(job.id, None)
                 self._futures.pop(job.id, None)
                 self._update_job(job)
-                if self.on_complete:
-                    self.on_complete(job)
                 self._save()
+            if self.on_complete:
+                self.on_complete(job)
 
     def _update_job(self, job: ExportJob):
         """Update job in dictionary and trigger save."""
