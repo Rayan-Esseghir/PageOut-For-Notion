@@ -24,3 +24,6 @@ tests/tmp_*/
 tree.txt
 .claude/settings.local.json
 .claude-phases/
+
+_gui_backups/
+*.bak
