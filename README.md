@@ -7,7 +7,7 @@
 
 **Export your beautiful Notion pages to PDF, HTML, Markdown, Word, EPUB, reStructuredText, AsciiDoc, and more** — with full control over styling, images, and formatting. Available as a desktop app **or** command-line tool.
 
-> **Version 1.0.0-release1 (Release Candidate)** — terminal-first distribution, lighter footprint, optional extras.
+> **Version 1.0.0-release1** — terminal-first distribution, lighter footprint, optional extras.
 
 ---
 
@@ -37,7 +37,7 @@ Whether you're a Notion power user, a student, a writer, or just someone who lov
 ### Option 1: One-line install (Windows)
 
 ```powershell
-irm https://raw.githubusercontent.com/rayan-esseghir/Notion-Exporter/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/Rayan-Esseghir/PageOut-For-Notion/main/install.ps1 | iex
 ```
 
 This downloads Python if needed, creates a venv, installs PageOut, adds `pageout` and `pageout-gui` to your PATH, and optionally launches the GUI.
@@ -55,7 +55,7 @@ pipx install pageout
 ### Option 3: From source (development)
 
 ```bash
-git clone https://github.com/rayan-esseghir/Notion-Exporter
+git clone https://github.com/Rayan-Esseghir/PageOut-For-Notion
 cd Notion-Exporter
 pip install -e .[gui,secure,yaml]    # editable install with all extras
 python -m pageout                   # GUI
@@ -75,7 +75,7 @@ That's it! The app will ask for your token once, then remember it securely on yo
 
 ## What Makes PageOut Special?
 
-**7 guided tabs** with clear explanations — no guesswork!
+**8 guided tabs** with clear explanations — no guesswork!
 
 - **Source** → Pick pages, databases, or URLs
 - **Pages** → Choose which pages to export
@@ -169,7 +169,7 @@ pip install pageout[gui,secure,yaml]   # all features
 ### Development Setup
 
 ```bash
-git clone https://github.com/rayan-esseghir/Notion-Exporter
+git clone https://github.com/Rayan-Esseghir/PageOut-For-Notion
 cd Notion-Exporter
 pip install -e .[gui,secure,yaml,dev]
 python -m pytest -q                  # no network needed!
